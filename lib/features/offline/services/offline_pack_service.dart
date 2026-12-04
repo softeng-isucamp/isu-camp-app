@@ -523,6 +523,12 @@ class OfflinePackService extends ChangeNotifier {
   ImageProvider? tileImage(int z, int x, int y) =>
       _store.imageFor(_cacheKey(OfflineTile(z, x, y).path));
 
+  /// Raw bytes of a downloaded tile, or null when it is not cached.
+  Future<Uint8List?> tileBytes(int z, int x, int y) {
+    final path = _cacheKey(OfflineTile(z, x, y).path);
+    return _store.contains(path) ? _store.readBytes(path) : Future.value(null);
+  }
+
   String _cacheKey(String path) =>
       _manifest == null ? path : 'packs/${_manifest!.version}/$path';
 }
