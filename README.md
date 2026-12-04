@@ -47,6 +47,24 @@ updated backend to enable these URLs. When running behind a reverse proxy,
 preserve the external Host and configure trusted forwarded HTTPS headers so the
 returned URLs use the same public API origin as the app.
 
+### Web release build
+
+Build the web app with WebAssembly:
+
+```powershell
+flutter build web --release --wasm --dart-define=API_BASE_URL=https://api.kumpas.live
+```
+
+`--wasm` also emits the JavaScript build. Browsers with WasmGC (current Chrome,
+Edge and Firefox, Safari 18.2+) load `main.dart.wasm`; the rest fall back to
+`main.dart.js` automatically. Deploy the whole `build/web` folder. On a
+throttled mobile Lighthouse run the Wasm build drew the first screen about
+3.5 s sooner than the JavaScript one and transferred 740 KB less.
+
+`web/index.html` shows a splash that matches Get Started until Flutter draws
+its first frame. If Get Started's background or logo changes, update the
+splash too.
+
 ### Offline mode
 
 Users turn offline mode on from **Profile → Offline Map → Download**. The
@@ -96,3 +114,29 @@ identifies itself with `campusDownloadUserAgent`. For wider deployment, point
 Offline mode needs a writable app directory, so it is offered on Android, iOS,
 Windows, macOS, and Linux. On the web build the screen reports it as available
 only in the installed app.
+
+### Help contact
+
+Help offers **Copy issue report** when the campus has not supplied a support
+number. To offer **Copy support number** instead, configure the verified campus
+contact at build time with `--dart-define=SUPPORT_PHONE=<campus-number>`. No
+placeholder phone number ships as a support destination.
+
+### Android release build
+
+Build one APK per CPU type instead of one universal APK:
+
+```powershell
+flutter build apk --release --split-per-abi --dart-define=API_BASE_URL=https://api.kumpas.live
+```
+
+| APK | Size |
+|---|---|
+| Universal (`flutter build apk`) | 58.3 MB |
+| `app-arm64-v8a-release.apk`: nearly all current phones | 21.2 MB |
+| `app-armeabi-v7a-release.apk`: older 32-bit phones | 18.8 MB |
+| `app-x86_64-release.apk`: emulators | 22.8 MB |
+
+Hand out the arm64 APK by default. For the Play Store, upload
+`flutter build appbundle` instead; Play then serves each phone only its own
+CPU's code.

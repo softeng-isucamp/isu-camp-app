@@ -1,3 +1,4 @@
+import 'package:isu_camp_app/core/app_motion.dart';
 import 'package:isu_camp_app/core/error_messages.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -20,6 +21,7 @@ class RegisterScreen extends StatefulWidget {
 class _RegisterScreenState extends State<RegisterScreen>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
+  bool _entranceStarted = false;
 
   // Header Animation
   late final Animation<double> _headerFade;
@@ -73,7 +75,7 @@ class _RegisterScreenState extends State<RegisterScreen>
 
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1400),
+      duration: AppMotion.entrance,
     );
 
     _headerFade = Tween<double>(begin: 0.0, end: 1.0).animate(
@@ -83,7 +85,7 @@ class _RegisterScreenState extends State<RegisterScreen>
       ),
     );
     _headerSlide = Tween<Offset>(
-      begin: const Offset(0.0, -0.20),
+      begin: const Offset(0.0, -0.02),
       end: Offset.zero,
     ).animate(
       CurvedAnimation(
@@ -92,7 +94,7 @@ class _RegisterScreenState extends State<RegisterScreen>
       ),
     );
 
-    _cardScale = Tween<double>(begin: 0.85, end: 1.0).animate(
+    _cardScale = Tween<double>(begin: 0.97, end: 1.0).animate(
       CurvedAnimation(
         parent: _controller,
         curve: const Interval(0.20, 0.85, curve: Curves.easeOutQuart),
@@ -109,22 +111,31 @@ class _RegisterScreenState extends State<RegisterScreen>
     _cardFade = Tween<double>(begin: 0.0, end: 1.0).animate(
       CurvedAnimation(
         parent: _controller,
-        curve: const Interval(0.20, 0.65, curve: Curves.easeIn),
+        curve: const Interval(0.20, 0.65, curve: Curves.easeOutCubic),
       ),
     );
 
     _footerFade = Tween<double>(begin: 0.0, end: 1.0).animate(
       CurvedAnimation(
         parent: _controller,
-        curve: const Interval(0.60, 1.0, curve: Curves.easeIn),
+        curve: const Interval(0.60, 1.0, curve: Curves.easeOutCubic),
       ),
     );
-
-    _controller.forward();
 
     _passwordController.addListener(_validatePasswordRequirements);
     _security = VerificationSecurityController(onTimeout: _handleTimeout)
       ..addListener(_refreshSecurityState);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (AppMotion.reduced(context)) {
+      _controller.value = 1;
+    } else if (!_entranceStarted) {
+      _controller.forward();
+    }
+    _entranceStarted = true;
   }
 
   void _refreshSecurityState() {
@@ -800,15 +811,16 @@ class _RegisterScreenState extends State<RegisterScreen>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'Sign up',
-                style: GoogleFonts.merriweather(
-                  fontSize: 30,
-                  fontWeight: FontWeight.w900,
-                  color: const Color(0xFF0F4D20),
-                ),
+              Flexible(
+                child: Text('Sign up',
+                    style: GoogleFonts.merriweather(
+                      fontSize: 30,
+                      fontWeight: FontWeight.w900,
+                      color: const Color(0xFF0F4D20),
+                    )),
               ),
               IconButton(
+                tooltip: 'Registration help',
                 onPressed: () {
                   Navigator.push(
                     context,
@@ -823,7 +835,7 @@ class _RegisterScreenState extends State<RegisterScreen>
                   size: 26,
                 ),
                 padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(),
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
               ),
             ],
           ),
@@ -894,8 +906,10 @@ class _RegisterScreenState extends State<RegisterScreen>
           DropdownButtonFormField<String>(
             key: const ValueKey('signup_role_selector'),
             initialValue: _selectedRole,
+            isExpanded: true,
             hint: Text(
-              'Select account type',
+              'Select',
+              semanticsLabel: 'Select account type',
               style: GoogleFonts.montserrat(
                 color: Colors.grey.shade400,
                 fontSize: 13.5,
@@ -990,9 +1004,9 @@ class _RegisterScreenState extends State<RegisterScreen>
           const SizedBox(height: 20),
 
           // Continue Button
-          SizedBox(
+          Container(
             width: double.infinity,
-            height: 48,
+            constraints: const BoxConstraints(minHeight: 48),
             child: ElevatedButton(
               onPressed: _isRequestingCode ? null : _handleStep1Continue,
               style: ElevatedButton.styleFrom(
@@ -1047,6 +1061,7 @@ class _RegisterScreenState extends State<RegisterScreen>
                 ),
               ),
               IconButton(
+                tooltip: 'Registration help',
                 onPressed: () {
                   Navigator.push(
                     context,
@@ -1061,7 +1076,7 @@ class _RegisterScreenState extends State<RegisterScreen>
                   size: 26,
                 ),
                 padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(),
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
               ),
             ],
           ),
@@ -1186,15 +1201,16 @@ class _RegisterScreenState extends State<RegisterScreen>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'Set Password',
-                style: GoogleFonts.merriweather(
-                  fontSize: 28,
-                  fontWeight: FontWeight.w900,
-                  color: const Color(0xFF0F4D20),
-                ),
+              Flexible(
+                child: Text('Set Password',
+                    style: GoogleFonts.merriweather(
+                      fontSize: 28,
+                      fontWeight: FontWeight.w900,
+                      color: const Color(0xFF0F4D20),
+                    )),
               ),
               IconButton(
+                tooltip: 'Registration help',
                 onPressed: () {
                   Navigator.push(
                     context,
@@ -1209,7 +1225,7 @@ class _RegisterScreenState extends State<RegisterScreen>
                   size: 26,
                 ),
                 padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(),
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
               ),
             ],
           ),
@@ -1445,20 +1461,21 @@ class _RegisterScreenState extends State<RegisterScreen>
                     setState(() => _keepSignedIn = value ?? false),
                 activeColor: const Color(0xFF0F751B),
               ),
-              GestureDetector(
+              Expanded(
+                  child: InkWell(
                 onTap: () => setState(() => _keepSignedIn = !_keepSignedIn),
                 child: Text('Keep me signed in',
                     style: GoogleFonts.montserrat(
                         fontSize: 12, fontWeight: FontWeight.w500)),
-              ),
+              )),
             ],
           ),
           const SizedBox(height: 8),
 
           // Green "Complete Registration" Button
-          SizedBox(
+          Container(
             width: double.infinity,
-            height: 48,
+            constraints: const BoxConstraints(minHeight: 48),
             child: ElevatedButton(
               onPressed: _isCreatingAccount ? null : _handleStep3Complete,
               style: ElevatedButton.styleFrom(
@@ -1528,7 +1545,8 @@ class _RegisterScreenState extends State<RegisterScreen>
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          GestureDetector(
+                          Expanded(
+                              child: GestureDetector(
                             onTap: () {
                               if (_currentStep > 1) {
                                 _security.cancel();
@@ -1557,18 +1575,23 @@ class _RegisterScreenState extends State<RegisterScreen>
                                   ),
                                 ),
                                 const SizedBox(width: 8),
-                                Text(
-                                  'KUMPAS',
-                                  style: GoogleFonts.montserrat(
-                                    fontSize: 22,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: 0.8,
-                                    color: Colors.white,
-                                  ),
-                                ),
+                                Flexible(
+                                    child: FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        alignment: Alignment.centerLeft,
+                                        child: Text(
+                                          'KUMPAS',
+                                          style: GoogleFonts.montserrat(
+                                            fontSize: 22,
+                                            fontWeight: FontWeight.w800,
+                                            letterSpacing: 0.8,
+                                            color: Colors.white,
+                                          ),
+                                        ))),
                               ],
                             ),
-                          ),
+                          )),
+                          const SizedBox(width: 12),
                           SizedBox(
                             width: 44,
                             height: 44,
@@ -1621,7 +1644,8 @@ class _RegisterScreenState extends State<RegisterScreen>
                                 _buildStepIndicator(),
                                 const SizedBox(height: 18),
                                 AnimatedSwitcher(
-                                  duration: const Duration(milliseconds: 320),
+                                  duration: AppMotion.duration(
+                                      context, AppMotion.entrance),
                                   switchInCurve: Curves.easeOutCubic,
                                   switchOutCurve: Curves.easeInCubic,
                                   transitionBuilder: (child, animation) {
@@ -1658,14 +1682,15 @@ class _RegisterScreenState extends State<RegisterScreen>
                           size: 20,
                         ),
                         const SizedBox(width: 8),
-                        Text(
+                        Flexible(
+                            child: Text(
                           'Isabela State University- Echague Campus',
                           style: GoogleFonts.montserrat(
                             fontSize: 12,
                             fontWeight: FontWeight.w500,
                             color: Colors.white,
                           ),
-                        ),
+                        )),
                       ],
                     ),
                   ),

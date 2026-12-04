@@ -1,3 +1,5 @@
+import 'package:isu_camp_app/core/app_motion.dart';
+import 'package:isu_camp_app/core/app_theme.dart';
 import 'package:isu_camp_app/core/error_messages.dart';
 import 'dart:async';
 import 'dart:math' as math;
@@ -29,6 +31,9 @@ import '../widgets/location_puck.dart';
 import '../widgets/navigation_sheets.dart';
 import 'user_info_screen.dart';
 
+// Header rows: 48 + 48 + 48, with padding and gaps. Keep overlays below it.
+const double _mapHeaderHeight = 190;
+
 const Color navigationRouteBlue = Color(0xFF2563EB);
 const double _initialCampusZoom = 16.8;
 
@@ -37,6 +42,10 @@ double buildingLabelOpacity(double zoom) =>
 
 double buildingIconOpacity(double zoom, {bool isSelected = false}) =>
     isSelected ? 1.0 : ((zoom - 15.5) / 0.8).clamp(0.0, 1.0);
+
+/// Rounds a marker fade to tenths. AnimatedOpacity eases between steps, and
+/// the markers rebuild about ten times across a fade instead of every frame.
+double _fadeStep(double opacity) => (opacity * 10).round() / 10;
 
 // Shared with the offline tile download so the cache covers the whole camera.
 final LatLngBounds isuEchagueBounds = LatLngBounds(
@@ -91,7 +100,24 @@ class _MapViewScreenState extends State<MapViewScreen> {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
   final MapController _mapController = MapController();
-  final ValueNotifier<double> _mapZoom = ValueNotifier(_initialCampusZoom);
+  // Marker fades derived from the zoom. They change only when the zoom
+  // crosses a fade band, so a pinch doesn't rebuild every marker per frame.
+  final ValueNotifier<double> _iconFade =
+      ValueNotifier(_fadeStep(buildingIconOpacity(_initialCampusZoom)));
+  final ValueNotifier<double> _labelFade =
+      ValueNotifier(_fadeStep(buildingLabelOpacity(_initialCampusZoom)));
+  // Built map layers, reused while what they draw is unchanged. Handing
+  // Flutter the same widget skips rebuilding every marker and reprojecting
+  // every polygon on each GPS fix, keystroke or zoom frame.
+  int _buildingsVersion = 0;
+  Object? _polygonLayerKey;
+  Widget? _polygonLayer;
+  Object? _iconLayerKey;
+  Widget? _iconLayer;
+  Object? _labelLayerKey;
+  Widget? _labelLayer;
+  String? _tileProviderVersion;
+  TileProvider? _tileProvider;
   List<NavigationHistoryEntry> _recentHistory = [];
 
   NavigationUiState _navigationState = NavigationUiState.idle;
@@ -379,6 +405,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
       if (!mounted) return;
       setState(() {
         isuCampusBuildings.addAll(buildings);
+        _buildingsVersion++;
         _isLoadingBuildings = false;
       });
     } catch (_) {
@@ -403,7 +430,8 @@ class _MapViewScreenState extends State<MapViewScreen> {
     _positionSubscription?.cancel();
     _gpsWatchdog?.cancel();
     _compassSubscription?.cancel();
-    _mapZoom.dispose();
+    _iconFade.dispose();
+    _labelFade.dispose();
     _mapController.dispose();
     super.dispose();
   }
@@ -756,8 +784,8 @@ class _MapViewScreenState extends State<MapViewScreen> {
       if (!mounted || UserSession.accessToken != token) return;
       if (_historySessionId == sessionId) _historySessionId = null;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(
-              ErrorMessages.present(error, 'Could not save your navigation history.'))));
+          content: Text(ErrorMessages.present(
+              error, 'Could not save your navigation history.'))));
     });
   }
 
@@ -1099,176 +1127,14 @@ class _MapViewScreenState extends State<MapViewScreen> {
     }
   }
 
-  bool _matchesCategoryFilter(CampusBuilding b, String filter) {
-    if (filter == 'All') return true;
-
-    final name = b.name.toLowerCase();
-    final acronym = b.acronym.toLowerCase();
-    final category = b.category.toLowerCase();
-    final description = b.description.toLowerCase();
-    final combined = '$category $name $acronym $description';
-
-    final isParkingLocation = b.isParking ||
-        category.contains('parking') ||
-        name.contains('parking') ||
-        acronym.contains('parking');
-
-    if (filter == 'Parking' || filter == 'Parkings') {
-      return isParkingLocation ||
-          b.rooms.any((r) =>
-              r.category == RoomCategory.parking ||
-              r.title.toLowerCase().contains('parking'));
-    }
-
-    // Never show parking lots under non-parking category filters
-    if (isParkingLocation) return false;
-
-    switch (filter) {
-      case 'College':
-      case 'Colleges':
-        return category.contains('college') ||
-            category.contains('academic') ||
-            name.contains('college') ||
-            name.contains('school') ||
-            name.contains('institute') ||
-            const {
-              'ccsict',
-              'coe',
-              'cbapa',
-              'ca',
-              'ced',
-              'cas',
-              'ccje',
-              'cf',
-              'con',
-              'svm',
-            }.contains(acronym);
-
-      case 'Campus services':
-        return category.contains('service') ||
-            category.contains('admin') ||
-            combined.contains('campus service') ||
-            combined.contains('administration') ||
-            combined.contains('osas') ||
-            combined.contains('student affairs') ||
-            combined.contains('student service') ||
-            combined.contains('infirmary') ||
-            combined.contains('clinic') ||
-            combined.contains('health') ||
-            combined.contains('library') ||
-            combined.contains('security') ||
-            combined.contains('guard') ||
-            combined.contains('registrar') ||
-            combined.contains('cashier') ||
-            combined.contains('guidance') ||
-            b.rooms.any((r) {
-              final rt = r.title.toLowerCase();
-              return r.category == RoomCategory.administrative ||
-                  rt.contains('service') ||
-                  rt.contains('registrar') ||
-                  rt.contains('cashier') ||
-                  rt.contains('clinic') ||
-                  rt.contains('osas') ||
-                  rt.contains('guidance');
-            });
-
-      case 'Food':
-        return category.contains('food') ||
-            combined.contains('canteen') ||
-            combined.contains('cafeteria') ||
-            combined.contains('food') ||
-            combined.contains('dining') ||
-            combined.contains('eatery') ||
-            b.rooms.any((r) {
-              final rt = r.title.toLowerCase();
-              return rt.contains('canteen') ||
-                  rt.contains('cafeteria') ||
-                  rt.contains('food');
-            });
-
-      case 'Facility':
-        return category.contains('facility') ||
-            category.contains('facilities') ||
-            combined.contains('gym') ||
-            combined.contains('grandstand') ||
-            combined.contains('auditorium') ||
-            combined.contains('oval') ||
-            combined.contains('court') ||
-            combined.contains('dorm') ||
-            combined.contains('hostel') ||
-            combined.contains('chapel') ||
-            combined.contains('church') ||
-            combined.contains('center') ||
-            combined.contains('hall') ||
-            b.rooms.any((r) =>
-                r.category == RoomCategory.facility ||
-                r.category == RoomCategory.studyArea ||
-                r.title.toLowerCase().contains('facility'));
-
-      case 'Room':
-        return category == 'room' ||
-            b.rooms.any((r) =>
-                r.category == RoomCategory.room ||
-                r.category == RoomCategory.classroom ||
-                r.title.toLowerCase().contains('room'));
-
-      case 'Office':
-        return category.contains('office') ||
-            category.contains('admin') ||
-            name.contains('office') ||
-            name.contains('administration') ||
-            b.rooms.any((r) =>
-                r.category == RoomCategory.office ||
-                r.category == RoomCategory.administrative ||
-                r.category == RoomCategory.faculty ||
-                r.title.toLowerCase().contains('office'));
-
-      case 'Laboratory':
-        return category.contains('lab') ||
-            name.contains('lab') ||
-            b.rooms.any((r) =>
-                r.category == RoomCategory.laboratory ||
-                r.title.toLowerCase().contains('lab'));
-
-      case 'Restroom':
-        final hasCrWord = RegExp(r'cr').hasMatch(combined);
-        return category.contains('restroom') ||
-            combined.contains('restroom') ||
-            combined.contains('comfort room') ||
-            combined.contains('toilet') ||
-            combined.contains('washroom') ||
-            hasCrWord ||
-            b.rooms.any((r) {
-              final rt = r.title.toLowerCase();
-              final rd = (r.description ?? '').toLowerCase();
-              return r.category == RoomCategory.restroom ||
-                  rt.contains('restroom') ||
-                  rt.contains('comfort room') ||
-                  rt.contains('toilet') ||
-                  rt.contains('washroom') ||
-                  RegExp(r'cr').hasMatch(rt) ||
-                  RegExp(r'cr').hasMatch(rd);
-            });
-
-      case 'Shaded':
-        return b.hasShadedPath;
-
-      default:
-        return true;
-    }
-  }
+  bool _matchesCategoryFilter(CampusBuilding b, String filter) =>
+      CampusSearch.matchesCategory(b, filter);
 
   List<CampusBuilding> _getFilteredBuildings() {
     final query = _searchController.text.trim();
     final ids = query.isEmpty
         ? <String>{}
-        : _navigationState == NavigationUiState.searchResults
-            ? _getSubmittedSearchResults().map((r) => r.building.id).toSet()
-            : CampusSearch.search(
-                isuCampusBuildings,
-                query,
-                origin: _currentUserLocation,
-              ).map((r) => r.building.id).toSet();
+        : _searchMatches(query).map((r) => r.building.id).toSet();
     return isuCampusBuildings.where((b) {
       if (query.isNotEmpty && !ids.contains(b.id)) return false;
       if (!_matchesCategoryFilter(b, _selectedCategoryFilter)) return false;
@@ -1276,148 +1142,17 @@ class _MapViewScreenState extends State<MapViewScreen> {
     }).toList();
   }
 
-  List<SearchResultItem> _getSubmittedSearchResults([String? rawQuery]) {
-    final query = (rawQuery ?? _searchController.text).trim();
-    if (query.isEmpty) return const [];
+  List<CampusSearchResult> _searchMatches(String query) =>
+      CampusSearch.search(isuCampusBuildings, query,
+          origin: _currentUserLocation, category: _selectedCategoryFilter);
 
-    final items = <SearchResultItem>[];
-    final seenKeys = <String>{};
+  List<SearchResultItem> _getSubmittedSearchResults([String? rawQuery]) =>
+      _searchMatches((rawQuery ?? _searchController.text).trim())
+          .map((r) => SearchResultItem(building: r.building, room: r.room))
+          .toList();
 
-    void addItem(CampusBuilding building, {CampusRoom? room, bool isRelated = false}) {
-      if (!_matchesCategoryFilter(building, _selectedCategoryFilter)) return;
-      final key = room == null ? 'b:${building.id}' : 'r:${building.id}:${room.id}';
-      if (seenKeys.add(key)) {
-        items.add(SearchResultItem(
-          building: building,
-          room: room,
-          isRelated: isRelated,
-        ));
-      }
-    }
-
-    // 1. Direct matches from CampusSearch (sorted by relevance / distance)
-    final directMatches = CampusSearch.search(
-      isuCampusBuildings,
-      query,
-      origin: _currentUserLocation,
-    );
-    for (final match in directMatches) {
-      addItem(match.building, room: match.room, isRelated: false);
-    }
-
-    // Include all remaining direct matches not capped by origin limit
-    for (final match in CampusSearch.search(isuCampusBuildings, query)) {
-      addItem(match.building, room: match.room, isRelated: false);
-    }
-
-    // 2. Category-based matches if query maps to a known category
-    final inferredCategory = _categoryFromSearchQuery(query);
-    if (inferredCategory != null) {
-      for (final building in isuCampusBuildings) {
-        if (_matchesCategoryFilter(building, inferredCategory)) {
-          addItem(building, isRelated: true);
-        }
-      }
-    }
-
-    // 3. Related buildings and rooms matching normalized tokens / prefixes
-    final normalizedQuery = CampusSearch.normalize(query);
-    final queryTokens = normalizedQuery
-        .split(RegExp(r'\s+'))
-        .where((token) => token.length >= 2)
-        .toList();
-
-    if (queryTokens.isNotEmpty) {
-      for (final building in isuCampusBuildings) {
-        final bDoc = CampusSearch.normalize(
-          '${building.name} ${building.acronym} ${building.category} '
-          '${building.keywords} ${building.description}',
-        );
-        final buildingWords = bDoc.split(RegExp(r'\s+'));
-        final matchesBuilding = queryTokens.any(
-          (token) =>
-              bDoc.contains(token) ||
-              (token.length >= 3 &&
-                  buildingWords.any((w) => w.startsWith(token))),
-        );
-        if (matchesBuilding) {
-          addItem(building, isRelated: true);
-        }
-
-        for (final room in building.rooms) {
-          final rDoc = CampusSearch.normalize(
-            '${room.title} ${room.code} ${room.keywords} '
-            '${room.category.name} ${room.description ?? ''}',
-          );
-          final roomWords = rDoc.split(RegExp(r'\s+'));
-          final matchesRoom = queryTokens.any(
-            (token) =>
-                rDoc.contains(token) ||
-                (token.length >= 3 &&
-                    roomWords.any((w) => w.startsWith(token))),
-          );
-          if (matchesRoom) {
-            addItem(building, room: room, isRelated: true);
-          }
-        }
-      }
-    }
-
-    // 4. Related locations sharing name tokens or category with direct matches
-    if (items.isNotEmpty) {
-      final primaryBuildings =
-          items.where((i) => !i.isRelated).map((i) => i.building).toList();
-      const genericWords = {
-        'building',
-        'college',
-        'of',
-        'the',
-        'and',
-        'in',
-        'department',
-        'center',
-        'hall',
-        'main',
-        'new',
-        'old',
-        'isu',
-      };
-      final relatedWords = <String>{};
-      final relatedCategories = <String>{};
-      for (final b in primaryBuildings) {
-        if (b.category.trim().isNotEmpty) {
-          relatedCategories.add(b.category.trim().toLowerCase());
-        }
-        for (final w in CampusSearch.normalize('${b.name} ${b.acronym}')
-            .split(RegExp(r'\s+'))) {
-          if (w.length >= 3 && !genericWords.contains(w)) {
-            relatedWords.add(w);
-          }
-        }
-      }
-
-      if (relatedWords.isNotEmpty) {
-        for (final building in isuCampusBuildings) {
-          final bWords = CampusSearch.normalize(
-            '${building.name} ${building.acronym} ${building.keywords}',
-          ).split(RegExp(r'\s+')).toSet();
-          if (relatedWords.any(bWords.contains)) {
-            addItem(building, isRelated: true);
-          }
-        }
-      }
-
-      for (final building in isuCampusBuildings) {
-        if (relatedCategories.contains(building.category.trim().toLowerCase())) {
-          addItem(building, isRelated: true);
-        }
-      }
-    }
-
-    return items;
-  }
-
-  void _selectBuildingAndShowDetails(CampusBuilding building, {CampusRoom? room}) {
+  void _selectBuildingAndShowDetails(CampusBuilding building,
+      {CampusRoom? room}) {
     setState(() {
       _selectedBuilding = building;
       _selectedRoom = room;
@@ -1484,15 +1219,16 @@ class _MapViewScreenState extends State<MapViewScreen> {
   }
 
   List<SmartSearchResult> _getSmartSearchResults() {
-    return CampusSearch.search(isuCampusBuildings, _searchController.text,
-        origin: _currentUserLocation)
-        .where((r) => _matchesCategoryFilter(r.building, _selectedCategoryFilter))
-        .map((r) => SmartSearchResult(building: r.building,
-            matchedRooms: r.room == null ? [] : [r.room!], isDirectMatch: true))
+    return _searchMatches(_searchController.text)
+        .map((r) => SmartSearchResult(
+            building: r.building,
+            matchedRooms: r.room == null ? [] : [r.room!],
+            isDirectMatch: true))
         .toList();
   }
 
-  Future<void> _openSearchLocation(CampusBuilding building, {CampusRoom? room}) async {
+  Future<void> _openSearchLocation(CampusBuilding building,
+      {CampusRoom? room}) async {
     _searchController.clear();
     _searchFocusNode.unfocus();
     setState(() {
@@ -1503,8 +1239,10 @@ class _MapViewScreenState extends State<MapViewScreen> {
       _navigationState = NavigationUiState.idle;
     });
     _mapController.move(room?.coordinate ?? building.coordinate, 18);
-    final navigate = await showDialog<bool>(context: context,
-        builder: (_) => IndoorLocationDetailsDialog(building: building, room: room));
+    final navigate = await showDialog<bool>(
+        context: context,
+        builder: (_) =>
+            IndoorLocationDetailsDialog(building: building, room: room));
     if (!mounted || navigate != true) return;
     _selectBuildingAndShowDetails(building, room: room);
     setState(() {
@@ -1539,46 +1277,39 @@ class _MapViewScreenState extends State<MapViewScreen> {
 
   Widget _buildFilterChip(String label, IconData icon) {
     final isSelected = _selectedCategoryFilter == label;
-    return GestureDetector(
-      onTap: () {
-        _searchFocusNode.unfocus();
-        setState(() {
-          if (_selectedCategoryFilter == label && label != 'All') {
-            _selectedCategoryFilter = 'All';
-          } else {
-            _selectedCategoryFilter = label;
-          }
-        });
-      },
-      child: Container(
-        margin: const EdgeInsets.only(right: 8),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFFECC700) : const Color(0xFF174A2F),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: isSelected ? const Color(0xFFECC700) : Colors.white24,
-          ),
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: FilterChip(
+        key: ValueKey('category-$label'),
+        selected: isSelected,
+        showCheckmark: false,
+        avatar: Icon(icon,
+            size: 14, color: isSelected ? Colors.black87 : Colors.white),
+        label: Text(label),
+        labelStyle: GoogleFonts.montserrat(
+          fontSize: 11.5,
+          fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+          color: isSelected ? Colors.black87 : Colors.white,
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 14,
-              color: isSelected ? Colors.black87 : Colors.white,
-            ),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: GoogleFonts.montserrat(
-                fontSize: 11.5,
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                color: isSelected ? Colors.black87 : Colors.white,
-              ),
-            ),
-          ],
+        selectedColor: AppTheme.gold,
+        backgroundColor: const Color(0xFF174A2F),
+        side: BorderSide(color: isSelected ? AppTheme.gold : Colors.white24),
+        shape: const StadiumBorder(),
+        materialTapTargetSize: MaterialTapTargetSize.padded,
+        visualDensity: VisualDensity.standard,
+        chipAnimationStyle: ChipAnimationStyle(
+          selectAnimation: AnimationStyle(
+              duration: AppMotion.duration(context, AppMotion.quick)),
+          enableAnimation: AnimationStyle(
+              duration: AppMotion.duration(context, AppMotion.quick)),
         ),
+        onSelected: (_) {
+          _searchFocusNode.unfocus();
+          setState(() {
+            _selectedCategoryFilter =
+                isSelected && label != 'All' ? 'All' : label;
+          });
+        },
       ),
     );
   }
@@ -1587,10 +1318,12 @@ class _MapViewScreenState extends State<MapViewScreen> {
     final query = _searchController.text.trim();
     final isQueryEmpty = query.isEmpty;
     final smartResults = _getSmartSearchResults();
-    final suggestedBuildings = _getSuggestedBuildings();
+    final suggestedBuildings = _getSuggestedBuildings()
+        .where((b) => _matchesCategoryFilter(b, _selectedCategoryFilter))
+        .toList();
 
     return Positioned(
-      top: topPadding + 155,
+      top: topPadding + _mapHeaderHeight + 8,
       left: 16,
       right: 16,
       child: Material(
@@ -1625,7 +1358,10 @@ class _MapViewScreenState extends State<MapViewScreen> {
         // Suggested header with icon
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-          child: Row(
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Container(
                 padding: const EdgeInsets.all(5),
@@ -1639,7 +1375,6 @@ class _MapViewScreenState extends State<MapViewScreen> {
                   color: Color(0xFF0F751B),
                 ),
               ),
-              const SizedBox(width: 8),
               Text(
                 'SUGGESTED FOR YOU',
                 style: GoogleFonts.montserrat(
@@ -1649,7 +1384,6 @@ class _MapViewScreenState extends State<MapViewScreen> {
                   letterSpacing: 0.5,
                 ),
               ),
-              const Spacer(),
               Text(
                 'Campus Highlights',
                 style: GoogleFonts.montserrat(
@@ -1663,7 +1397,9 @@ class _MapViewScreenState extends State<MapViewScreen> {
         ),
 
         if (suggestedBuildings.isEmpty)
-          Padding(
+          Flexible(
+              child: SingleChildScrollView(
+                  child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
             child: Center(
               child: Text(
@@ -1675,7 +1411,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
                 ),
               ),
             ),
-          )
+          )))
         else
           Flexible(
             child: ListView.separated(
@@ -1748,8 +1484,8 @@ class _MapViewScreenState extends State<MapViewScreen> {
                     ],
                   ),
                   subtitle: Text(
-                    bldg.acronym.isNotEmpty
-                        ? '${bldg.acronym} • ${bldg.category}${bldg.rooms.isNotEmpty ? ' • ${bldg.rooms.length} Rooms' : ''}'
+                    bldg.displayAcronym.isNotEmpty
+                        ? '${bldg.displayAcronym} • ${bldg.category}${bldg.rooms.isNotEmpty ? ' • ${bldg.rooms.length} Rooms' : ''}'
                         : '${bldg.category}${bldg.rooms.isNotEmpty ? ' • ${bldg.rooms.length} Rooms' : ''}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -1779,7 +1515,8 @@ class _MapViewScreenState extends State<MapViewScreen> {
   Widget _buildSmartResultsContent(
       String query, List<SmartSearchResult> smartResults) {
     if (smartResults.isEmpty) {
-      return Padding(
+      return SingleChildScrollView(
+          child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1806,7 +1543,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
             ),
           ],
         ),
-      );
+      ));
     }
 
     return Column(
@@ -1876,7 +1613,8 @@ class _MapViewScreenState extends State<MapViewScreen> {
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 6, vertical: 2),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF0F751B).withValues(alpha: 0.1),
+                              color: const Color(0xFF0F751B)
+                                  .withValues(alpha: 0.1),
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: Text(
@@ -1891,8 +1629,8 @@ class _MapViewScreenState extends State<MapViewScreen> {
                       ],
                     ),
                     subtitle: Text(
-                      bldg.acronym.isNotEmpty
-                          ? '${bldg.acronym} • ${bldg.category}'
+                      bldg.displayAcronym.isNotEmpty
+                          ? '${bldg.displayAcronym} • ${bldg.category}'
                           : bldg.category,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -1904,7 +1642,8 @@ class _MapViewScreenState extends State<MapViewScreen> {
                     onTap: () {
                       _searchController.clear();
                       _searchFocusNode.unfocus();
-                      _openSearchLocation(bldg, room: result.matchedRooms.firstOrNull);
+                      _openSearchLocation(bldg,
+                          room: result.matchedRooms.firstOrNull);
                     },
                   ),
                   if (result.matchedRooms.isNotEmpty)
@@ -1939,14 +1678,15 @@ class _MapViewScreenState extends State<MapViewScreen> {
                                     color: Color(0xFF0F751B),
                                   ),
                                   const SizedBox(width: 4),
-                                  Text(
+                                  Flexible(
+                                      child: Text(
                                     '${room.title} (${room.floor})',
                                     style: GoogleFonts.montserrat(
                                       fontSize: 10,
                                       fontWeight: FontWeight.w600,
                                       color: const Color(0xFF0F5A28),
                                     ),
-                                  ),
+                                  )),
                                 ],
                               ),
                             ),
@@ -1963,11 +1703,212 @@ class _MapViewScreenState extends State<MapViewScreen> {
     );
   }
 
+  /// Building outlines, with the route destination drawn last so it sits
+  /// above its neighbours.
+  Widget _buildingPolygonLayer(List<CampusBuilding> buildings) {
+    final selected = _selectedBuilding;
+    final highlightedId = selected != null && _highlightsDestination(selected)
+        ? selected.id
+        : null;
+    final key = (_buildingsVersion, _idsOf(buildings), highlightedId);
+    if (key == _polygonLayerKey) return _polygonLayer!;
+    _polygonLayerKey = key;
+    return _polygonLayer = PolygonLayer(
+      // Outlines are a few points each; flutter_map 7 would otherwise
+      // re-simplify every polygon on every frame of a pan or zoom.
+      simplificationTolerance: 0,
+      polygons: [
+        ...buildings
+            .where((building) =>
+                building.polygonCoordinates.length >= 3 &&
+                building.id != highlightedId)
+            .map((building) => Polygon(
+                  points: building.polygonCoordinates,
+                  color: const Color(0xFF0F751B).withValues(alpha: 0.18),
+                  borderColor: const Color(0xFF0F751B),
+                  borderStrokeWidth: 1.5,
+                )),
+        ...buildings
+            .where((building) =>
+                building.polygonCoordinates.length >= 3 &&
+                building.id == highlightedId)
+            .map((building) => Polygon(
+                  points: building.polygonCoordinates,
+                  color: const Color(0xFFECC700).withValues(alpha: 0.32),
+                  borderColor: const Color(0xFFECC700),
+                  borderStrokeWidth: 3,
+                )),
+        Polygon(
+          points: isuEchagueMockBoundary,
+          color: const Color(0xFF0F751B).withValues(alpha: 0.05),
+          borderColor: const Color(0xFF0F751B),
+          borderStrokeWidth: 2,
+        ),
+      ],
+    );
+  }
+
+  /// Building icons. [fade] is the icon opacity for the current zoom; the
+  /// selected building always shows.
+  Widget _buildingIconLayer(List<CampusBuilding> mapBuildings, double fade) {
+    final activeCategory = _selectedCategoryFilter != 'All'
+        ? _selectedCategoryFilter
+        : _categoryFromSearchQuery(_searchController.text);
+    final key = (
+      _buildingsVersion,
+      _idsOf(mapBuildings),
+      _selectedBuilding?.id,
+      activeCategory,
+      fade,
+    );
+    if (key == _iconLayerKey) return _iconLayer!;
+    _iconLayerKey = key;
+    return _iconLayer = MarkerLayer(
+      rotate: true,
+      markers: mapBuildings.map((building) {
+        final isSelected = _selectedBuilding?.id == building.id;
+        final markerStyle = _markerStyleForCurrentFilter(building);
+        final opacity = isSelected ? 1.0 : fade;
+        return Marker(
+          key: ValueKey('building-marker-${building.id}'),
+          point: building.coordinate,
+          width: 38,
+          height: 38,
+          child: IgnorePointer(
+            ignoring: opacity == 0,
+            child: ExcludeSemantics(
+              excluding: opacity == 0,
+              child: AnimatedOpacity(
+                key: ValueKey('building-icon-${building.id}'),
+                opacity: opacity,
+                duration: AppMotion.duration(context, AppMotion.quick),
+                curve: Curves.easeOut,
+                child: Semantics(
+                  button: true,
+                  label: building.name,
+                  child: Tooltip(
+                    message: building.name,
+                    child: GestureDetector(
+                      onTap: () => _selectBuildingAndShowDetails(building),
+                      child: Center(
+                        child: AnimatedContainer(
+                          duration: AppMotion.duration(context, AppMotion.sheet),
+                          width: isSelected ? 32 : 28,
+                          height: isSelected ? 32 : 28,
+                          decoration: BoxDecoration(
+                            color: isSelected
+                                ? const Color(0xFFECC700)
+                                : markerStyle.color,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: Colors.white,
+                              width: isSelected ? 2.5 : 2,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.24),
+                                blurRadius: isSelected ? 6 : 4,
+                                offset: const Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          child: Icon(
+                            markerStyle.icon,
+                            color: isSelected ? Colors.black87 : Colors.white,
+                            size: isSelected ? 18 : 16,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      }).toList(),
+    );
+  }
+
+  /// Building names, which fade in as the user zooms in. They never take
+  /// taps away from the icon markers underneath. Both turn around the
+  /// building's point, so the name stays below the icon on screen.
+  Widget _buildingLabelLayer(List<CampusBuilding> mapBuildings, double fade) {
+    final key = (_buildingsVersion, _idsOf(mapBuildings), fade);
+    if (key == _labelLayerKey) return _labelLayer!;
+    _labelLayerKey = key;
+    return _labelLayer = MarkerLayer(
+      rotate: true,
+      markers: mapBuildings.map((building) {
+        return Marker(
+          point: building.coordinate,
+          width: 120,
+          height: 25,
+          alignment: Alignment.topCenter,
+          child: IgnorePointer(
+            child: ExcludeSemantics(
+              child: AnimatedOpacity(
+                key: ValueKey('building-label-${building.id}'),
+                opacity: fade,
+                duration: AppMotion.duration(context, AppMotion.quick),
+                curve: Curves.easeOut,
+                child: Transform.translate(
+                  // Keep the label below the entire icon, not
+                  // across its lower half at the map anchor.
+                  offset: const Offset(0, 40),
+                  child: Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.94),
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: Text(
+                        building.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.montserrat(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: const Color(0xFF0B351E),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      }).toList(),
+    );
+  }
+
+  /// One provider per tile layer. A provider holds an HTTP client, and the
+  /// layer disposes only the provider it ends with, so a new one on every
+  /// rebuild would leak a client per GPS fix. A new pack version gets a new
+  /// layer (see its key) and so a new provider.
+  TileProvider _tileProviderFor(String version) {
+    if (version != _tileProviderVersion) {
+      _tileProviderVersion = version;
+      _tileProvider = OfflineAwareTileProvider();
+    }
+    return _tileProvider!;
+  }
+
+  static String _idsOf(List<CampusBuilding> buildings) =>
+      buildings.map((building) => building.id).join(',');
+
   @override
   Widget build(BuildContext context) {
     final topPadding = MediaQuery.of(context).padding.top;
     final filteredBuildings = _getFilteredBuildings();
     final mapBuildings = _withRouteDestination(filteredBuildings);
+    final tileVersion =
+        OfflinePackService.instance.status.installedVersion ?? 'live';
 
     return Scaffold(
       backgroundColor: const Color(0xFFF4F6F5),
@@ -1999,9 +1940,8 @@ class _MapViewScreenState extends State<MapViewScreen> {
                 },
                 onPositionChanged: (camera, hasGesture) {
                   final zoom = camera.zoom;
-                  if ((_mapZoom.value - zoom).abs() > 0.001) {
-                    _mapZoom.value = zoom;
-                  }
+                  _iconFade.value = _fadeStep(buildingIconOpacity(zoom));
+                  _labelFade.value = _fadeStep(buildingLabelOpacity(zoom));
                   if (hasGesture &&
                       _navigationState == NavigationUiState.navigating &&
                       _followNavigationCamera) {
@@ -2014,46 +1954,13 @@ class _MapViewScreenState extends State<MapViewScreen> {
                 // one is downloaded. The key rebuilds the layer after a
                 // download so freshly cached tiles are picked up.
                 TileLayer(
-                  key: ValueKey(
-                      'tiles-${OfflinePackService.instance.status.installedVersion ?? 'live'}'),
+                  key: ValueKey('tiles-$tileVersion'),
                   urlTemplate: campusTileUrlTemplate,
                   userAgentPackageName: campusTileUserAgent,
-                  tileProvider: OfflineAwareTileProvider(),
+                  tileProvider: _tileProviderFor(tileVersion),
                 ),
 
-                PolygonLayer(
-                  polygons: [
-                    ...mapBuildings
-                        .where((building) =>
-                            building.polygonCoordinates.length >= 3 &&
-                            !_highlightsDestination(building))
-                        .map((building) => Polygon(
-                              points: building.polygonCoordinates,
-                              color: const Color(0xFF0F751B)
-                                  .withValues(alpha: 0.18),
-                              borderColor: const Color(0xFF0F751B),
-                              borderStrokeWidth: 1.5,
-                            )),
-                    // Drawn last so the destination sits above its neighbours.
-                    ...mapBuildings
-                        .where((building) =>
-                            building.polygonCoordinates.length >= 3 &&
-                            _highlightsDestination(building))
-                        .map((building) => Polygon(
-                              points: building.polygonCoordinates,
-                              color: const Color(0xFFECC700)
-                                  .withValues(alpha: 0.32),
-                              borderColor: const Color(0xFFECC700),
-                              borderStrokeWidth: 3,
-                            )),
-                    Polygon(
-                      points: isuEchagueMockBoundary,
-                      color: const Color(0xFF0F751B).withValues(alpha: 0.05),
-                      borderColor: const Color(0xFF0F751B),
-                      borderStrokeWidth: 2,
-                    ),
-                  ],
-                ),
+                _buildingPolygonLayer(mapBuildings),
 
                 // Active Route Polylines (if route chosen or navigating)
                 if (_walkingRoute != null &&
@@ -2080,78 +1987,9 @@ class _MapViewScreenState extends State<MapViewScreen> {
                 // Building names fade first; icons fade at the farthest zoom.
                 // Icons and names stay upright however the map is rotated.
                 ValueListenableBuilder<double>(
-                  valueListenable: _mapZoom,
-                  builder: (context, zoom, _) => MarkerLayer(
-                    rotate: true,
-                    markers: mapBuildings.map((building) {
-                      final isSelected = _selectedBuilding?.id == building.id;
-                      final markerStyle = _markerStyleForCurrentFilter(building);
-                      final opacity =
-                          buildingIconOpacity(zoom, isSelected: isSelected);
-                      return Marker(
-                        key: ValueKey('building-marker-${building.id}'),
-                        point: building.coordinate,
-                        width: 38,
-                        height: 38,
-                        child: IgnorePointer(
-                          ignoring: opacity == 0,
-                          child: ExcludeSemantics(
-                            excluding: opacity == 0,
-                            child: AnimatedOpacity(
-                              key: ValueKey('building-icon-${building.id}'),
-                              opacity: opacity,
-                              duration: const Duration(milliseconds: 180),
-                              curve: Curves.easeOut,
-                              child: Semantics(
-                                button: true,
-                                label: building.name,
-                                child: Tooltip(
-                                  message: building.name,
-                                  child: GestureDetector(
-                                    onTap: () =>
-                                        _selectBuildingAndShowDetails(building),
-                                    child: Center(
-                                      child: AnimatedContainer(
-                                        duration:
-                                            const Duration(milliseconds: 220),
-                                        width: isSelected ? 32 : 28,
-                                        height: isSelected ? 32 : 28,
-                                        decoration: BoxDecoration(
-                                          color: isSelected
-                                              ? const Color(0xFFECC700)
-                                              : markerStyle.color,
-                                          shape: BoxShape.circle,
-                                          border: Border.all(
-                                            color: Colors.white,
-                                            width: isSelected ? 2.5 : 2,
-                                          ),
-                                          boxShadow: [
-                                            BoxShadow(
-                                              color: Colors.black
-                                                  .withValues(alpha: 0.24),
-                                              blurRadius: isSelected ? 6 : 4,
-                                              offset: const Offset(0, 2),
-                                            ),
-                                          ],
-                                        ),
-                                        child: Icon(
-                                          markerStyle.icon,
-                                          color: isSelected
-                                              ? Colors.black87
-                                              : Colors.white,
-                                          size: isSelected ? 18 : 16,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  ),
+                  valueListenable: _iconFade,
+                  builder: (context, fade, _) =>
+                      _buildingIconLayer(mapBuildings, fade),
                 ),
 
                 // Labels appear progressively as the user zooms in. They never
@@ -2159,56 +1997,9 @@ class _MapViewScreenState extends State<MapViewScreen> {
                 // around the building's point, so the name stays below the
                 // icon on screen.
                 ValueListenableBuilder<double>(
-                  valueListenable: _mapZoom,
-                  builder: (context, zoom, _) => MarkerLayer(
-                    rotate: true,
-                    markers: mapBuildings.map((building) {
-                      return Marker(
-                        point: building.coordinate,
-                        width: 120,
-                        height: 25,
-                        alignment: Alignment.topCenter,
-                        child: IgnorePointer(
-                          child: ExcludeSemantics(
-                            child: AnimatedOpacity(
-                              key: ValueKey('building-label-${building.id}'),
-                              opacity: buildingLabelOpacity(zoom),
-                              duration: const Duration(milliseconds: 180),
-                              curve: Curves.easeOut,
-                              child: Transform.translate(
-                                // Keep the label below the entire icon, not
-                                // across its lower half at the map anchor.
-                                offset: const Offset(0, 40),
-                                child: Center(
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 5,
-                                      vertical: 2,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color:
-                                          Colors.white.withValues(alpha: 0.94),
-                                      borderRadius: BorderRadius.circular(5),
-                                    ),
-                                    child: Text(
-                                      building.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: GoogleFonts.montserrat(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w600,
-                                        color: const Color(0xFF0B351E),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  ),
+                  valueListenable: _labelFade,
+                  builder: (context, fade, _) =>
+                      _buildingLabelLayer(mapBuildings, fade),
                 ),
 
                 if (_showsTransportOriginMarker)
@@ -2428,12 +2219,13 @@ class _MapViewScreenState extends State<MapViewScreen> {
             Positioned(
               key: const ValueKey('map-action-buttons'),
               right: 16,
-              top: topPadding + 170,
+              top: topPadding + _mapHeaderHeight + 12,
               child: Column(
                 children: [
                   // Recenter to ISU Echague Main Gate
-                  FloatingActionButton.small(
+                  FloatingActionButton(
                     heroTag: 'btn_recenter',
+                    tooltip: 'Recenter map',
                     backgroundColor: Colors.white,
                     foregroundColor: const Color(0xFF0F751B),
                     elevation: 4,
@@ -2449,8 +2241,9 @@ class _MapViewScreenState extends State<MapViewScreen> {
                   ),
                   const SizedBox(height: 10),
                   // Zoom In
-                  FloatingActionButton.small(
+                  FloatingActionButton(
                     heroTag: 'btn_zoom_in',
+                    tooltip: 'Zoom in',
                     backgroundColor: Colors.white,
                     foregroundColor: const Color(0xFF0F751B),
                     elevation: 4,
@@ -2465,8 +2258,9 @@ class _MapViewScreenState extends State<MapViewScreen> {
                   ),
                   const SizedBox(height: 8),
                   // Zoom Out
-                  FloatingActionButton.small(
+                  FloatingActionButton(
                     heroTag: 'btn_zoom_out',
+                    tooltip: 'Zoom out',
                     backgroundColor: Colors.white,
                     foregroundColor: const Color(0xFF0F751B),
                     elevation: 4,
@@ -2512,7 +2306,8 @@ class _MapViewScreenState extends State<MapViewScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Row(
+                        Expanded(
+                            child: Row(
                           children: [
                             SizedBox(
                               width: 28,
@@ -2531,21 +2326,25 @@ class _MapViewScreenState extends State<MapViewScreen> {
                               ),
                             ),
                             const SizedBox(width: 8),
-                            Text(
+                            Flexible(
+                                child: Text(
                               'KUMPAS',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: GoogleFonts.montserrat(
                                 fontSize: 18,
                                 fontWeight: FontWeight.w800,
                                 letterSpacing: 0.6,
                                 color: Colors.white,
                               ),
-                            ),
+                            )),
                           ],
-                        ),
+                        )),
                         Row(
                           children: [
-                            GestureDetector(
-                              onTap: () async {
+                            IconButton(
+                              tooltip: 'Open profile',
+                              onPressed: () async {
                                 await _historyWriteQueue;
                                 if (!context.mounted) return;
                                 Navigator.push(
@@ -2576,22 +2375,13 @@ class _MapViewScreenState extends State<MapViewScreen> {
                                   ),
                                 );
                               },
-                              child: Container(
-                                padding: const EdgeInsets.all(6),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF174A2F),
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: Colors.white24,
-                                    width: 1,
-                                  ),
-                                ),
-                                child: const Icon(
-                                  Icons.person_outline,
-                                  color: Colors.white,
-                                  size: 22,
-                                ),
+                              style: IconButton.styleFrom(
+                                minimumSize: const Size(48, 48),
+                                backgroundColor: const Color(0xFF174A2F),
+                                foregroundColor: Colors.white,
+                                side: const BorderSide(color: Colors.white24),
                               ),
+                              icon: const Icon(Icons.person_outline, size: 22),
                             ),
                             const SizedBox(width: 10),
                             SizedBox(
@@ -2619,24 +2409,26 @@ class _MapViewScreenState extends State<MapViewScreen> {
 
                     // Search Field Bar
                     Container(
-                      height: 42,
+                      height: 48,
                       decoration: BoxDecoration(
                         color: const Color(0xFF174A2F),
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      padding: EdgeInsets.zero,
                       child: Row(
                         children: [
-                          GestureDetector(
-                            onTap: () =>
+                          IconButton(
+                            tooltip: 'Search campus',
+                            constraints: const BoxConstraints(
+                                minWidth: 48, minHeight: 48),
+                            onPressed: () =>
                                 _handleSearchSubmitted(_searchController.text),
-                            child: const Icon(
+                            icon: const Icon(
                               Icons.search,
                               color: Colors.white70,
                               size: 20,
                             ),
                           ),
-                          const SizedBox(width: 8),
                           Expanded(
                             child: TextField(
                               controller: _searchController,
@@ -2667,8 +2459,11 @@ class _MapViewScreenState extends State<MapViewScreen> {
                           ),
                           if (_searchController.text.isNotEmpty ||
                               _searchFocusNode.hasFocus)
-                            GestureDetector(
-                              onTap: () {
+                            IconButton(
+                              tooltip: 'Clear search',
+                              constraints: const BoxConstraints(
+                                  minWidth: 48, minHeight: 48),
+                              onPressed: () {
                                 _searchController.clear();
                                 _searchFocusNode.unfocus();
                                 setState(() {
@@ -2678,7 +2473,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
                                   }
                                 });
                               },
-                              child: const Icon(
+                              icon: const Icon(
                                 Icons.close,
                                 color: Colors.white70,
                                 size: 18,
@@ -2725,7 +2520,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
               !_isNavigationActive &&
               _navigationState != NavigationUiState.chooseRoute)
             Positioned(
-              top: topPadding + 170,
+              top: topPadding + _mapHeaderHeight + 12,
               left: 16,
               right: 76,
               child: Material(
@@ -2974,37 +2769,13 @@ class _MapViewScreenState extends State<MapViewScreen> {
                 progress: _liveProgress,
                 navigationStatus: _navigationStatus,
                 onRecenter: _resumeNavigationFollowing,
+                isFollowing: _followNavigationCamera,
                 onRetryRoute: !_isRerouting && _navigationStatus != null
                     ? () async {
                         await _initializeCurrentLocation();
                         if (mounted) await _reroute(force: true);
                       }
                     : null,
-              ),
-            ),
-
-          if (_navigationState == NavigationUiState.navigating)
-            Positioned(
-              right: 16,
-              top: topPadding + 150,
-              child: FloatingActionButton.small(
-                heroTag: 'btn_follow_navigation',
-                tooltip: _followNavigationCamera
-                    ? 'Following your direction'
-                    : 'Recenter and follow direction',
-                backgroundColor: _followNavigationCamera
-                    ? navigationRouteBlue
-                    : Colors.white,
-                foregroundColor: _followNavigationCamera
-                    ? Colors.white
-                    : navigationRouteBlue,
-                onPressed: _resumeNavigationFollowing,
-                child: Icon(
-                  _followNavigationCamera
-                      ? Icons.navigation
-                      : Icons.my_location,
-                  size: 21,
-                ),
               ),
             ),
 
