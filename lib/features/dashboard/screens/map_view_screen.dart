@@ -99,6 +99,10 @@ class _MapViewScreenState extends State<MapViewScreen> {
   );
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
+  Timer? _searchDebounce;
+  int _searchRequestSeq = 0;
+  String _remoteSearchQuery = '';
+  List<CampusSearchResult>? _remoteSearchResults;
   final MapController _mapController = MapController();
   // Marker fades derived from the zoom. They change only when the zoom
   // crosses a fade band, so a pinch doesn't rebuild every marker per frame.
@@ -421,6 +425,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
   @override
   void dispose() {
     OfflinePackService.instance.removeListener(_onOfflinePackChanged);
+    _searchDebounce?.cancel();
     _searchController.dispose();
     _searchFocusNode.dispose();
     _followTimer?.cancel();
@@ -1142,9 +1147,53 @@ class _MapViewScreenState extends State<MapViewScreen> {
     }).toList();
   }
 
-  List<CampusSearchResult> _searchMatches(String query) =>
-      CampusSearch.search(isuCampusBuildings, query,
-          origin: _currentUserLocation, category: _selectedCategoryFilter);
+  Future<void> _fetchRemoteSearch(String query) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return;
+    final seq = ++_searchRequestSeq;
+    final remote = await CampusService.searchLocations(
+      trimmed,
+      isuCampusBuildings,
+      origin: _currentUserLocation,
+    );
+    if (!mounted || seq != _searchRequestSeq) return;
+    if (_searchController.text.trim() != trimmed) return;
+    if (remote != null) {
+      setState(() {
+        _remoteSearchQuery = trimmed;
+        _remoteSearchResults = remote;
+      });
+    }
+  }
+
+  void _onSearchQueryChanged(String value) {
+    _searchDebounce?.cancel();
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) {
+      _searchRequestSeq++;
+      setState(() {
+        _remoteSearchQuery = '';
+        _remoteSearchResults = null;
+      });
+      return;
+    }
+    setState(() {});
+    _searchDebounce = Timer(const Duration(milliseconds: 250), () {
+      _fetchRemoteSearch(trimmed);
+    });
+  }
+
+  List<CampusSearchResult> _searchMatches(String query) {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return const [];
+    if (_remoteSearchResults != null && _remoteSearchQuery == trimmed) {
+      return _remoteSearchResults!
+          .where((r) => _matchesCategoryFilter(r.building, _selectedCategoryFilter))
+          .toList();
+    }
+    return CampusSearch.search(isuCampusBuildings, trimmed,
+        origin: _currentUserLocation, category: _selectedCategoryFilter);
+  }
 
   List<SearchResultItem> _getSubmittedSearchResults([String? rawQuery]) =>
       _searchMatches((rawQuery ?? _searchController.text).trim())
@@ -1253,10 +1302,12 @@ class _MapViewScreenState extends State<MapViewScreen> {
     _locateForDefaultOrigin();
   }
 
-  void _handleSearchSubmitted(String query) {
-    if (query.trim().isEmpty) return;
+  Future<void> _handleSearchSubmitted(String query) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return;
+    _searchDebounce?.cancel();
     _searchFocusNode.unfocus();
-    final results = _getSubmittedSearchResults(query);
+    final results = _getSubmittedSearchResults(trimmed);
     setState(() {
       _walkingRoute = null;
       _historySessionId = null;
@@ -1272,6 +1323,23 @@ class _MapViewScreenState extends State<MapViewScreen> {
         first.room?.coordinate ?? first.building.coordinate,
         17.2,
       );
+    }
+    if (_remoteSearchQuery != trimmed) {
+      await _fetchRemoteSearch(trimmed);
+      if (!mounted) return;
+      final updatedResults = _getSubmittedSearchResults(trimmed);
+      if (updatedResults.isNotEmpty &&
+          _navigationState == NavigationUiState.searchResults) {
+        setState(() {
+          _selectedBuilding = updatedResults.first.building;
+          _selectedRoom = updatedResults.first.room;
+        });
+        final first = updatedResults.first;
+        _mapController.move(
+          first.room?.coordinate ?? first.building.coordinate,
+          17.2,
+        );
+      }
     }
   }
 
@@ -2439,7 +2507,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
                               onTapOutside: (_) {},
                               textInputAction: TextInputAction.search,
                               onSubmitted: _handleSearchSubmitted,
-                              onChanged: (val) => setState(() {}),
+                              onChanged: _onSearchQueryChanged,
                               style: GoogleFonts.montserrat(
                                 color: Colors.white,
                                 fontSize: 13,
@@ -2464,9 +2532,13 @@ class _MapViewScreenState extends State<MapViewScreen> {
                               constraints: const BoxConstraints(
                                   minWidth: 48, minHeight: 48),
                               onPressed: () {
+                                _searchDebounce?.cancel();
+                                _searchRequestSeq++;
                                 _searchController.clear();
                                 _searchFocusNode.unfocus();
                                 setState(() {
+                                  _remoteSearchQuery = '';
+                                  _remoteSearchResults = null;
                                   if (_navigationState ==
                                       NavigationUiState.searchResults) {
                                     _navigationState = NavigationUiState.idle;

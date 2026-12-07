@@ -12,6 +12,7 @@ from app.database.supabase import supabase
 from app.utils.campus_data import (building_for_map, bundle_version, cover_photos_for_map,
                                    photo_content)
 from app.utils.routing import campus_routes, RoutingError
+from app.services.ml_search import search_campus_with_model
 from app.services.offline_pack import OfflinePackStore
 from pydantic import BaseModel, Field
 from typing import Literal
@@ -226,6 +227,70 @@ def get_buildings(request: Request):
         raise HTTPException(
             status_code=503,
             detail="Campus locations are temporarily unavailable.",
+        ) from None
+
+
+class SearchOrigin(BaseModel):
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+
+
+class SearchRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=300)
+    origin: SearchOrigin | None = None
+
+
+@router.post("/search")
+def search_locations(request: SearchRequest):
+    """Search campus buildings and indoor locations using the trained ML classifier."""
+    try:
+        building_rows = routing_rows(
+            "building",
+            "building_id,building_name,building_code,type_id,latitude,longitude,status",
+            "building_id",
+        )
+        location_rows = routing_rows(
+            "location",
+            "location_id,building_id,floor_id,type_id,location_name,location_code,latitude,longitude,status",
+            "location_id",
+        )
+        floors = {
+            row["floor_id"]: row.get("floor_number")
+            for row in routing_rows("floor", "floor_id,floor_number", "floor_id")
+        }
+        location_types = {
+            row["type_id"]: row.get("type_name")
+            for row in routing_rows("location_type", "type_id,type_name", "type_id")
+        }
+        building_types = {
+            row["type_id"]: row.get("type_name")
+            for row in routing_rows("building_type", "type_id,type_name", "type_id")
+        }
+        origin = (
+            (request.origin.latitude, request.origin.longitude)
+            if request.origin is not None
+            else None
+        )
+        return search_campus_with_model(
+            request.query,
+            building_rows,
+            location_rows,
+            floors,
+            location_types,
+            building_types=building_types,
+            origin=origin,
+        )
+    except FileNotFoundError:
+        logger.exception("ML search model file is missing")
+        raise HTTPException(
+            status_code=503,
+            detail="Search model is not available on the server.",
+        ) from None
+    except Exception:
+        logger.exception("Could not run ML campus search")
+        raise HTTPException(
+            status_code=503,
+            detail="Campus search is temporarily unavailable.",
         ) from None
 
 
