@@ -104,7 +104,12 @@ class CampusService {
             }),
           )
           .timeout(const Duration(seconds: 10));
-      if (response.statusCode != 200) return null;
+      if (response.statusCode == 404 || response.statusCode == 405) {
+        return null;
+      }
+      if (response.statusCode != 200) {
+        throw Exception('Campus search failed (${response.statusCode}).');
+      }
       final data = jsonDecode(response.body);
       if (data is! Map<String, dynamic> || data['results'] is! List) {
         return null;
@@ -134,8 +139,11 @@ class CampusService {
         results.add(CampusSearchResult(building, room, meters, 100));
       }
       return results;
-    } catch (_) {
+    } on FormatException {
       return null;
+    } catch (error) {
+      if (_isUnreachable(error)) return null;
+      rethrow;
     }
   }
 }

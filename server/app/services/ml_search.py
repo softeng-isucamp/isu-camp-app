@@ -12,6 +12,7 @@ import re
 import joblib
 
 MODEL_PATH = Path(__file__).resolve().parents[2] / "ml" / "models" / "search_model.joblib"
+MIN_CONFIDENCE = 0.45
 
 ALIASES = {
     "faculty": [
@@ -100,6 +101,43 @@ ALIASES = {
 
 BUILDING_TARGETS = {"building", "college", "amphitheater", "library", "food", "clinic", "parking"}
 
+_GENERIC_LOCATION_WORDS = {
+    "campus",
+    "isu",
+    "university",
+    "school",
+    "the",
+    "a",
+    "an",
+    "ground",
+    "floor",
+    "1st",
+    "2nd",
+    "3rd",
+    "4th",
+    "5th",
+    "6th",
+    "here",
+    "near",
+    "nearest",
+    "closest",
+    "this",
+    "that",
+    "front",
+    "back",
+    "main",
+}
+
+_SCOPED_ONLY_TARGETS = {
+    "room",
+    "laboratory",
+    "restroom",
+    "dean_office",
+    "vice_dean_office",
+    "faculty",
+    "building",
+}
+
 
 def normalize(value):
     text = " ".join(re.findall(r"[a-z0-9]+", str(value or "").lower()))
@@ -126,45 +164,66 @@ def get_search_model(model_path: Path = MODEL_PATH):
     return joblib.load(model_path)
 
 
+def _building_aliases(building: dict) -> list[str]:
+    name_norm = normalize(building.get("building_name"))
+    code_norm = normalize(building.get("building_code"))
+    aliases = [building.get("building_name"), building.get("building_code")]
+
+    if "centrum" in name_norm:
+        aliases += ["centrum", "centrum lab building"]
+    if "ccsict" in name_norm or code_norm == "ccsict" or "computing studies" in name_norm:
+        aliases += ["ccsict", "computing department"]
+    if "new administration" in name_norm or "new admin" in name_norm:
+        aliases += ["new admin", "new administration building"]
+    elif "administration" in name_norm or code_norm == "admin":
+        aliases += ["admin", "admin building"]
+    if "college of engineering" in name_norm or code_norm == "coe":
+        aliases += ["coe", "engineering", "college of engineering"]
+    if "college of agriculture" in name_norm or code_norm == "ca":
+        aliases += ["ca", "agri", "agriculture", "college of agriculture"]
+    if "college of arts and science" in name_norm or code_norm == "cas":
+        aliases += ["cas", "college of arts and sciences"]
+    if "veterinary" in name_norm or code_norm in {"svm", "vetmed"}:
+        aliases += ["vetmed", "svm", "veterinary medicine"]
+    if "college of education" in name_norm or "teacher education" in name_norm or code_norm == "ced":
+        aliases += ["ced", "education", "college of education"]
+    if "cbapa" in name_norm or code_norm == "cbapa":
+        aliases += ["cbapa"]
+    if "ccje" in name_norm or code_norm == "ccje":
+        aliases += ["ccje"]
+
+    return [a for a in aliases if a]
+
+
 def scope_for(query, buildings):
     matches = []
     for b in buildings:
         bid = b["building_id"]
-        aliases = [b.get("building_name"), b.get("building_code")]
-        if bid == 1:
-            aliases += ["ccsict", "computing department"]
-        if bid == 2:
-            aliases += ["admin", "admin building"]
-        if bid == 60:
-            aliases += ["new admin", "new administration building"]
-        if bid == 6:
-            aliases += ["centrum", "centrum lab building"]
-        if bid in (64, 65):
-            aliases += ["coe", "engineering", "college of engineering"]
-        if bid == 9:
-            aliases += ["ca", "agri", "agriculture", "college of agriculture"]
-        if bid == 14:
-            aliases += ["cas", "college of arts and sciences"]
-        if bid == 21:
-            aliases += ["vetmed", "svm", "veterinary medicine"]
-        if bid in (31, 47):
-            aliases += ["ced", "education", "college of education"]
-        if bid in (19, 68):
-            aliases += ["cbapa"]
-        if bid == 48:
-            aliases += ["ccje"]
-        for alias in aliases:
+        for alias in _building_aliases(b):
             phrase = normalize(alias)
             if contains(query, phrase):
                 matches.append((len(phrase), bid))
     if contains(query, "centrum"):
-        return {6}
+        centrum_ids = {
+            b["building_id"]
+            for b in buildings
+            if "centrum" in normalize(b.get("building_name"))
+        }
+        if centrum_ids:
+            return centrum_ids
     if not matches:
         return set()
     longest = max(matches)[0]
     ids = {bid for length, bid in matches if length == longest}
-    if ids == {1} and not contains(query, "ccsict building") and not contains(query, "main ccsict"):
-        return {1, 6}
+    if not contains(query, "ccsict building") and not contains(query, "main ccsict"):
+        ccsict_ids = {
+            b["building_id"]
+            for b in buildings
+            if "ccsict" in normalize(b.get("building_name"))
+            or normalize(b.get("building_code")) == "ccsict"
+        }
+        if ids and ids.issubset(ccsict_ids):
+            return ccsict_ids
     return ids
 
 
@@ -190,8 +249,16 @@ def distance_meters(origin, row, building):
     return 6371000 * 2 * math.asin(min(1, math.sqrt(h))), approximate
 
 
+def _token_matches_text(text_norm: str, token: str) -> bool:
+    if contains(text_norm, token):
+        return True
+    if len(token) >= 3:
+        return any(word.startswith(token) for word in text_norm.split())
+    return False
+
+
 def _direct_name_matches(query_norm, scope, buildings, locations):
-    """Fallback matching against actual building/location names and codes (no keywords)."""
+    """Match directly against building/location names and codes (no keywords)."""
     stop = {
         "where", "is", "are", "the", "a", "an", "can", "could", "you", "i",
         "me", "my", "find", "locate", "show", "please", "how", "do", "get",
@@ -209,7 +276,7 @@ def _direct_name_matches(query_norm, scope, buildings, locations):
         if scope and loc["building_id"] not in scope:
             continue
         text = normalize(f"{loc.get('location_name', '')} {loc.get('location_code', '')}")
-        if all(contains(text, t) for t in tokens):
+        if all(_token_matches_text(text, t) for t in tokens):
             matched_rooms.append(loc)
 
     matched_buildings = []
@@ -219,31 +286,42 @@ def _direct_name_matches(query_norm, scope, buildings, locations):
         if scope and b["building_id"] not in scope:
             continue
         text = normalize(f"{b.get('building_name', '')} {b.get('building_code', '')}")
-        if all(contains(text, t) for t in tokens):
+        if all(_token_matches_text(text, t) for t in tokens):
             matched_buildings.append(b)
 
     return matched_rooms, matched_buildings
 
 
-def find_locations(query, target, buildings, locations, location_types, building_types=None):
+def _has_unresolved_building_constraint(query_norm: str, scope: set, target: str) -> bool:
+    if scope or target not in _SCOPED_ONLY_TARGETS:
+        return False
+    for match in re.finditer(r"\b(?:in|inside|at)\s+([a-z0-9]+(?:\s+[a-z0-9]+)?)", query_norm):
+        words = match.group(1).split()
+        if any(w not in _GENERIC_LOCATION_WORDS for w in words):
+            return True
+    return False
+
+
+def find_locations(
+    query,
+    target,
+    buildings,
+    locations,
+    location_types,
+    building_types=None,
+    confidence: float = 1.0,
+):
     q = normalize(query)
     scope = scope_for(q, buildings)
-    if not scope and re.search(r"\b(?:in|inside|of|at)\s+\S+", q):
-        # Allow standard phrases like "office of the dean" without treating them as an unknown building.
-        stripped = re.sub(
-            r"\boffice of (?:the )?(?:vice dean|dean|vice president|president|registrar)\b",
-            "office",
-            q,
-        )
-        if re.search(r"\b(?:in|inside|of|at)\s+\S+", stripped):
-            return [], scope
+    if _has_unresolved_building_constraint(q, scope, target):
+        return [], scope
 
     active_buildings = [b for b in buildings if b.get("status") != "inactive"]
     active_locations = [l for l in locations if l.get("status") != "inactive"]
 
-    if target == "none":
+    if target == "none" or confidence < MIN_CONFIDENCE:
         rooms, bldgs = _direct_name_matches(q, scope, active_buildings, active_locations)
-        return rooms + bldgs, scope
+        return bldgs + rooms, scope
 
     pool = active_buildings if target in BUILDING_TARGETS else active_locations
     candidates = []
@@ -293,19 +371,16 @@ def find_locations(query, target, buildings, locations, location_types, building
         elif target in ALIASES:
             match = any(contains(name, normalize(a)) for a in ALIASES[target])
         else:
-            # Unknown future target label: match normalized target words against name
             target_phrase = normalize(target.replace("_", " "))
             match = contains(name, target_phrase)
 
         if match:
             candidates.append(row)
 
-    # Also check direct name/code match when user typed a specific location name (e.g. "New Drawing Room").
     if not candidates:
         rooms, bldgs = _direct_name_matches(q, scope, active_buildings, active_locations)
-        candidates = rooms + bldgs
+        candidates = bldgs + rooms
     elif scope and target in {"building", "college"} and len(candidates) > 1:
-        # Prefer exact scope buildings when multiple matched
         candidates = [c for c in candidates if c["building_id"] in scope]
 
     return candidates, scope
@@ -352,6 +427,7 @@ def search_campus_with_model(
         locations,
         location_types,
         building_types=building_types,
+        confidence=confidence,
     )
 
     q_norm = normalize(cleaned)

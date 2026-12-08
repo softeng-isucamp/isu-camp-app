@@ -1,5 +1,6 @@
 from pathlib import Path
 import sys
+import warnings
 
 from fastapi.testclient import TestClient
 
@@ -7,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.main import app
 from app.routes import campus as campus_routes
-from app.services.ml_search import MODEL_PATH, search_campus_with_model
+from app.services.ml_search import MODEL_PATH, get_search_model, search_campus_with_model
 
 
 BUILDINGS = [
@@ -27,6 +28,15 @@ BUILDINGS = [
         "type_id": 2,
         "latitude": 16.7210,
         "longitude": 121.6910,
+        "status": "active",
+    },
+    {
+        "building_id": 7,
+        "building_name": "Main Library",
+        "building_code": "LIB",
+        "type_id": 4,
+        "latitude": 16.7215,
+        "longitude": 121.6915,
         "status": "active",
     },
     {
@@ -64,6 +74,17 @@ LOCATIONS = [
         "status": "active",
     },
     {
+        "location_id": 25,
+        "building_id": 2,
+        "floor_id": 2,
+        "type_id": 3,
+        "location_name": "Culture and the Arts Office",
+        "location_code": "CAO-01",
+        "latitude": None,
+        "longitude": None,
+        "status": "active",
+    },
+    {
         "location_id": 30,
         "building_id": 64,
         "floor_id": 2,
@@ -89,7 +110,15 @@ LOCATIONS = [
 
 FLOORS = {1: 0, 2: 2}
 LOCATION_TYPES = {1: "Room", 2: "Laboratory", 3: "Office", 4: "Restroom"}
-BUILDING_TYPES = {1: "College", 2: "Administration"}
+BUILDING_TYPES = {1: "College", 2: "Administration", 4: "Facility"}
+
+
+def test_model_loads_without_sklearn_version_warnings():
+    get_search_model.cache_clear()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        get_search_model()
+    assert not caught, f"Unexpected warnings loading model: {[str(w.message) for w in caught]}"
 
 
 def test_model_resolves_natural_language_questions_without_keywords():
@@ -131,6 +160,49 @@ def test_model_resolves_natural_language_questions_without_keywords():
     assert [r["roomId"] for r in dean["results"]] == ["30"]
 
 
+def test_prefix_unknown_and_generic_preposition_queries():
+    lib = search_campus_with_model(
+        "lib",
+        BUILDINGS,
+        LOCATIONS,
+        FLOORS,
+        LOCATION_TYPES,
+        building_types=BUILDING_TYPES,
+    )
+    assert [r["buildingId"] for r in lib["results"]] == ["7"]
+
+    gibberish = search_campus_with_model(
+        "asdfghjkl",
+        BUILDINGS,
+        LOCATIONS,
+        FLOORS,
+        LOCATION_TYPES,
+        building_types=BUILDING_TYPES,
+    )
+    assert gibberish["results"] == []
+
+    in_campus = search_campus_with_model(
+        "restroom in campus",
+        BUILDINGS,
+        LOCATIONS,
+        FLOORS,
+        LOCATION_TYPES,
+        building_types=BUILDING_TYPES,
+    )
+    assert in_campus["target"] == "restroom"
+    assert [r["roomId"] for r in in_campus["results"]] == ["10"]
+
+    culture = search_campus_with_model(
+        "office of culture and the arts",
+        BUILDINGS,
+        LOCATIONS,
+        FLOORS,
+        LOCATION_TYPES,
+        building_types=BUILDING_TYPES,
+    )
+    assert [r["roomId"] for r in culture["results"]] == ["25"]
+
+
 def test_direct_room_name_and_unknown_building_constraint():
     named = search_campus_with_model(
         "New Drawing Room",
@@ -153,8 +225,13 @@ def test_direct_room_name_and_unknown_building_constraint():
     assert unknown["results"] == []
 
 
-def test_campus_search_endpoint_returns_ml_results(monkeypatch):
+def test_campus_search_endpoint_uses_ttl_cache(monkeypatch):
+    calls = {"count": 0}
+    campus_routes._search_catalog_cache = None
+    campus_routes._search_catalog_expires_at = 0.0
+
     def fake_routing_rows(table, columns, order):
+        calls["count"] += 1
         if table == "building":
             return BUILDINGS
         if table == "location":
@@ -169,15 +246,20 @@ def test_campus_search_endpoint_returns_ml_results(monkeypatch):
 
     monkeypatch.setattr(campus_routes, "routing_rows", fake_routing_rows)
     client = TestClient(app)
-    resp = client.post(
+
+    r1 = client.post(
         "/campus/search",
         json={
             "query": "Where can I pay my tuition?",
             "origin": {"latitude": 16.7205, "longitude": 121.6905},
         },
     )
-    assert resp.status_code == 200
-    payload = resp.json()
-    assert payload["target"] == "cashier"
-    assert payload["results"][0]["roomId"] == "20"
-    assert payload["results"][0]["buildingId"] == "2"
+    assert r1.status_code == 200
+    assert r1.json()["results"][0]["roomId"] == "20"
+    assert calls["count"] == 5
+
+    r2 = client.post("/campus/search", json={"query": "lib"})
+    assert r2.status_code == 200
+    assert r2.json()["results"][0]["buildingId"] == "7"
+    # Second request uses cached catalog instead of querying 5 tables again.
+    assert calls["count"] == 5

@@ -1151,18 +1151,22 @@ class _MapViewScreenState extends State<MapViewScreen> {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return;
     final seq = ++_searchRequestSeq;
-    final remote = await CampusService.searchLocations(
-      trimmed,
-      isuCampusBuildings,
-      origin: _currentUserLocation,
-    );
-    if (!mounted || seq != _searchRequestSeq) return;
-    if (_searchController.text.trim() != trimmed) return;
-    if (remote != null) {
-      setState(() {
-        _remoteSearchQuery = trimmed;
-        _remoteSearchResults = remote;
-      });
+    try {
+      final remote = await CampusService.searchLocations(
+        trimmed,
+        isuCampusBuildings,
+        origin: _currentUserLocation,
+      );
+      if (!mounted || seq != _searchRequestSeq) return;
+      if (_searchController.text.trim() != trimmed) return;
+      if (remote != null) {
+        setState(() {
+          _remoteSearchQuery = trimmed;
+          _remoteSearchResults = remote;
+        });
+      }
+    } catch (_) {
+      // Keep local/previous search results if the remote search service errors.
     }
   }
 
@@ -1188,7 +1192,12 @@ class _MapViewScreenState extends State<MapViewScreen> {
     if (trimmed.isEmpty) return const [];
     if (_remoteSearchResults != null && _remoteSearchQuery == trimmed) {
       return _remoteSearchResults!
-          .where((r) => _matchesCategoryFilter(r.building, _selectedCategoryFilter))
+          .where((r) => CampusSearch.matchesCategory(
+                r.building,
+                _selectedCategoryFilter,
+                room: r.room,
+                includeContents: false,
+              ))
           .toList();
     }
     return CampusSearch.search(isuCampusBuildings, trimmed,
@@ -1326,7 +1335,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
     }
     if (_remoteSearchQuery != trimmed) {
       await _fetchRemoteSearch(trimmed);
-      if (!mounted) return;
+      if (!mounted || _searchController.text.trim() != trimmed) return;
       final updatedResults = _getSubmittedSearchResults(trimmed);
       if (updatedResults.isNotEmpty &&
           _navigationState == NavigationUiState.searchResults) {
