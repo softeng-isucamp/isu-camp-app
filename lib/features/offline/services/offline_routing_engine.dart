@@ -109,8 +109,10 @@ _Projection? projectOnPath(List<double> position, List<List<double>> geometry) {
     final point = [a[0] + dy * fraction, a[1] + (b[1] - a[1]) * fraction];
     final distance = metersBetween(position, point);
     if (best == null || distance < best.distance) {
-      best = _Projection(distance, point,
-          [point, ...geometry.sublist(index + 1).map((p) => List<double>.of(p))]);
+      best = _Projection(distance, point, [
+        point,
+        ...geometry.sublist(index + 1).map((p) => List<double>.of(p))
+      ]);
     }
   }
   return best;
@@ -270,8 +272,7 @@ class OfflineRoutingEngine {
 
       final start = nodes[source]!['position'] as List<double>;
       final end = nodes[destination]!['position'] as List<double>;
-      final shape = (shapes[pathwayId] ?? [])
-          .toList()
+      final shape = (shapes[pathwayId] ?? []).toList()
         ..sort((a, b) => a.$1.compareTo(b.$1));
       var points = shape.map((entry) => entry.$2).toList();
       if (points.isNotEmpty &&
@@ -369,8 +370,8 @@ class OfflineRoutingEngine {
         throw OfflineRoutingException(
             'No starting point is available for this ${label.toLowerCase()} route.');
       }
-      final nearest = candidates.reduce((a, b) =>
-          a.$3.distance <= b.$3.distance ? a : b);
+      final nearest =
+          candidates.reduce((a, b) => a.$3.distance <= b.$3.distance ? a : b);
       if (nearest.$3.distance > 200) {
         throw OfflineRoutingException(
             'No permitted ${label.toLowerCase()} pathway within 200 m. Choose a campus building or the main gate.');
@@ -438,7 +439,8 @@ class OfflineRoutingEngine {
         found = node;
         break;
       }
-      for (final (destination, edge) in graph[node] ?? const <(String, _Edge)>[]) {
+      for (final (destination, edge)
+          in graph[node] ?? const <(String, _Edge)>[]) {
         final updated =
             cost + edge.distanceMeters * (shaded ? 1 + edge.penalty : 1);
         if (updated < (costs[destination] ?? double.infinity)) {
@@ -462,7 +464,9 @@ class OfflineRoutingEngine {
     }
     final path = edges.reversed.toList();
 
-    final routePoints = <List<double>>[nodes[cursor]!['position'] as List<double>];
+    final routePoints = <List<double>>[
+      nodes[cursor]!['position'] as List<double>
+    ];
     for (final edge in path) {
       for (final point in edge.points) {
         final last = routePoints.last;
@@ -482,8 +486,9 @@ class OfflineRoutingEngine {
       'pathPoints': routePoints,
       'startNodeId': cursor,
       'endNodeId': found,
-      'startNodeName':
-          nodes[cursor]!['name'] ?? nodes[cursor]!['node_name'] ?? 'Route starting point',
+      'startNodeName': nodes[cursor]!['name'] ??
+          nodes[cursor]!['node_name'] ??
+          'Route starting point',
       'steps': path
           .map((edge) => {
                 'instruction': 'Follow ${edge.name}',

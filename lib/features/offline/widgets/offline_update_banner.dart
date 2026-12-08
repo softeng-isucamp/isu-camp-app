@@ -39,7 +39,8 @@ class OfflineUpdateBanner extends StatelessWidget {
                 ),
                 IconButton(
                   tooltip: 'Dismiss',
-                  icon: const Icon(Icons.close, color: Colors.white54, size: 20),
+                  icon:
+                      const Icon(Icons.close, color: Colors.white54, size: 20),
                   onPressed: onDismiss,
                 ),
               ],
@@ -64,8 +65,8 @@ class OfflineUpdateBanner extends StatelessWidget {
                         builder: (context) => const OfflineMapScreen()),
                   );
                 },
-                style:
-                    TextButton.styleFrom(foregroundColor: const Color(0xFFECC700)),
+                style: TextButton.styleFrom(
+                    foregroundColor: const Color(0xFFECC700)),
                 child: Text(
                   'View update',
                   style: GoogleFonts.montserrat(

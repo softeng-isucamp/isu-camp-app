@@ -55,8 +55,8 @@ class _EditProfileSheetState extends State<EditProfileSheet> {
     } catch (error) {
       if (mounted)
         _error = error is ProfileException
-            ? ErrorMessages.present(error.message,
-                'Could not load your profile. Please try again.')
+            ? ErrorMessages.present(
+                error.message, 'Could not load your profile. Please try again.')
             : 'Could not load your profile. Check your connection and try again.';
     } finally {
       if (mounted) setState(() => _loading = false);

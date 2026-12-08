@@ -94,8 +94,7 @@ void main() {
   Map<String, dynamic> routesFor(Map<String, dynamic> request) =>
       OfflineRoutingEngine(graph).routes(request);
 
-  Map<String, dynamic> fromMainGate({String mode = 'walking'}) =>
-      routesFor({
+  Map<String, dynamic> fromMainGate({String mode = 'walking'}) => routesFor({
         'mode': mode,
         'destinationBuildingId': '5',
         'origin': {
@@ -169,8 +168,8 @@ void main() {
   test('a mode with no permitted pathway is reported, not guessed', () {
     expect(
       () => fromMainGate(mode: 'bicycle'),
-      throwsA(isA<OfflineRoutingException>().having((error) => error.message,
-          'message', contains('No bicycle route'))),
+      throwsA(isA<OfflineRoutingException>().having(
+          (error) => error.message, 'message', contains('No bicycle route'))),
     );
   });
 
@@ -195,8 +194,8 @@ void main() {
           'longitude': 121.69,
         },
       }),
-      throwsA(isA<OfflineRoutingException>().having((error) => error.message,
-          'message', contains('no active entrance'))),
+      throwsA(isA<OfflineRoutingException>().having(
+          (error) => error.message, 'message', contains('no active entrance'))),
     );
   });
 

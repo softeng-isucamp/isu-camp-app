@@ -49,7 +49,8 @@ class CampusService {
           .map((r) => WalkingRoute.fromJson(r as Map<String, dynamic>))
           .toList();
     } catch (error) {
-      if (!_isUnreachable(error) || !OfflinePackService.instance.status.isReady) {
+      if (!_isUnreachable(error) ||
+          !OfflinePackService.instance.status.isReady) {
         rethrow;
       }
       // Same graph, same algorithm, computed on this device.

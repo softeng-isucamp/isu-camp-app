@@ -84,7 +84,8 @@ class AboutUsScreen extends StatelessWidget {
                 // Main Dark Green Rounded Container
                 Container(
                   transform: Matrix4.translationValues(0.0, -28.0, 0.0),
-                  padding: const EdgeInsets.symmetric(horizontal: 22.0, vertical: 20.0),
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 22.0, vertical: 20.0),
                   decoration: const BoxDecoration(
                     color: Color(0xFF0B351E),
                     borderRadius: BorderRadius.vertical(
