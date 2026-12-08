@@ -23,7 +23,8 @@ void main() {
       maxZoom: offlineTileMaxZoom,
     );
 
-    expect(tiles.toSet().length, tiles.length, reason: 'no tile downloads twice');
+    expect(tiles.toSet().length, tiles.length,
+        reason: 'no tile downloads twice');
     expect(tiles.length, 1126);
     for (var zoom = offlineTileMinZoom; zoom <= offlineTileMaxZoom; zoom++) {
       final atZoom = tiles.where((tile) => tile.z == zoom);
@@ -61,17 +62,25 @@ void main() {
   });
 
   test('cache keys are stable and path-shaped', () {
-    expect(const OfflineTile(17, 109839, 59355).path,
-        'tiles/17/109839/59355.png');
+    expect(
+        const OfflineTile(17, 109839, 59355).path, 'tiles/17/109839/59355.png');
   });
 
   test('swapped corners describe the same box', () {
     final straight = tilesForBounds(
-        south: 16.71, west: 121.68, north: 16.73, east: 121.70,
-        minZoom: 16, maxZoom: 16);
+        south: 16.71,
+        west: 121.68,
+        north: 16.73,
+        east: 121.70,
+        minZoom: 16,
+        maxZoom: 16);
     final swapped = tilesForBounds(
-        south: 16.73, west: 121.70, north: 16.71, east: 121.68,
-        minZoom: 16, maxZoom: 16);
+        south: 16.73,
+        west: 121.70,
+        north: 16.71,
+        east: 121.68,
+        minZoom: 16,
+        maxZoom: 16);
     expect(swapped, straight);
   });
 }

@@ -1869,7 +1869,8 @@ class _MapViewScreenState extends State<MapViewScreen> {
                       onTap: () => _selectBuildingAndShowDetails(building),
                       child: Center(
                         child: AnimatedContainer(
-                          duration: AppMotion.duration(context, AppMotion.sheet),
+                          duration:
+                              AppMotion.duration(context, AppMotion.sheet),
                           width: isSelected ? 32 : 28,
                           height: isSelected ? 32 : 28,
                           decoration: BoxDecoration(

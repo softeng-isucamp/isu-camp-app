@@ -2,11 +2,12 @@
 /// Server wording remains compatible with older app versions.
 class ErrorMessages {
   static const replacements = <String, String>{
-"Unsupported transport mode.": "Choose a different travel mode.",
-"This building has no active entrance linked to the routing network.": "Directions to this building are unavailable.",
-"The starting building has no active entrance linked to the routing network.": "Directions from this building are unavailable. Choose another starting point.",
-"Could not load history.": "Could not load your history. Please try again.",
-
+    "Unsupported transport mode.": "Choose a different travel mode.",
+    "This building has no active entrance linked to the routing network.":
+        "Directions to this building are unavailable.",
+    "The starting building has no active entrance linked to the routing network.":
+        "Directions from this building are unavailable. Choose another starting point.",
+    "Could not load history.": "Could not load your history. Please try again.",
     "Code verification failed.": "Could not verify the code. Please try again.",
     "Could not load the published offline map. Check your connection and try again.":
         "Could not load the offline map. Check your connection and try again.",
@@ -282,7 +283,6 @@ class ErrorMessages {
     "Your current route progress will be cleared.",
     "Your information is used to provide account navigation and app functionality and is not intentionally sold for advertising purposes. Reasonable measures are taken to protect your information from unauthorized access.\\\\n\\\\nBy creating an account, you acknowledge that you have read and understood this Privacy Policy.",
     "Your session has expired. Please log in again.",
-
   };
 
   static String present(Object error, String fallback) {
@@ -307,7 +307,8 @@ class ErrorMessages {
       if (message == 'No $mode route to this building is available.' ||
           message == 'No starting point is available for this $mode route.' ||
           message == 'No $mode route is available.') return message;
-      if (message == 'No permitted $mode pathway within 200 m. Choose a campus building or the main gate.') {
+      if (message ==
+          'No permitted $mode pathway within 200 m. Choose a campus building or the main gate.') {
         return 'No $mode route starts within 200 m of this location. Choose a campus building or the main gate.';
       }
     }

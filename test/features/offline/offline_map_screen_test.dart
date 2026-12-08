@@ -234,8 +234,11 @@ void main() {
     expect(find.byKey(const ValueKey('offline-download-button')), findsNothing);
     expect(find.byKey(const ValueKey('offline-update-card')), findsNothing);
     expect(find.textContaining('Last checked'), findsOneWidget);
-    // Only the update check talked to the network.
-    expect(requests.single, endsWith('/campus/offline/manifest'));
+    // Only the update check talked to the network. The screen's own check on
+    // open and the explicit one above can both reach the manifest depending
+    // on timing, so assert on what was fetched rather than how many times.
+    expect(requests, isNotEmpty);
+    expect(requests, everyElement(endsWith('/campus/offline/manifest')));
   });
 
   testWidgets('a newer dataset is announced, and nothing is replaced',
