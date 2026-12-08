@@ -1,0 +1,352 @@
+{
+  "rows": 46031,
+  "targets": {
+    "room": 21939,
+    "laboratory": 1462,
+    "sbo_office": 421,
+    "restroom": 3819,
+    "faculty": 4392,
+    "testing_center": 79,
+    "college": 2960,
+    "parking": 1053,
+    "library": 286,
+    "student_lounge": 284,
+    "central_supply": 284,
+    "dean_office": 4673,
+    "vice_dean_office": 298,
+    "public_assistance": 40,
+    "accounting": 35,
+    "campus_budget": 25,
+    "cashier": 123,
+    "commission_on_audit": 40,
+    "internal_audit": 41,
+    "registrar": 35,
+    "project_management": 25,
+    "supply_property": 25,
+    "documents_records": 34,
+    "eteeap": 25,
+    "human_resources": 34,
+    "ict": 35,
+    "legal_land": 31,
+    "budget_finance": 25,
+    "quality_assurance": 25,
+    "university_board_secretary": 25,
+    "security_officer": 25,
+    "university_legal": 25,
+    "management_information": 31,
+    "campus_services": 186,
+    "vp_planning_development": 48,
+    "vp_academic_affairs": 48,
+    "president_office": 57,
+    "vp_research_development_extension_training": 48,
+    "vp_administration_finance": 48,
+    "vsc_office": 681,
+    "facilities": 925,
+    "principal_office": 344,
+    "culture_and_the_arts_office": 343,
+    "cbapa_office": 326,
+    "food": 323
+  },
+  "split_sizes": {
+    "train": 32214,
+    "validation": 7854,
+    "test": 5963
+  },
+  "split_method": "Grouped by first three normalized words; preliminary synthetic evaluation",
+  "validation_macro_f1_by_C": {
+    "0.5": 0.9552477278528286,
+    "1.0": 0.9632834145421676,
+    "3.0": 0.9690047715338678,
+    "10.0": 0.9760387097807126
+  },
+  "selected_C": 10.0,
+  "test_accuracy": 0.9771926882441724,
+  "test_macro_f1": 0.9896914658587526,
+  "test_classification_report": {
+    "accounting": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 7.0
+    },
+    "budget_finance": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 3.0
+    },
+    "campus_budget": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 3.0
+    },
+    "campus_services": {
+      "precision": 0.8723404255319149,
+      "recall": 0.9761904761904762,
+      "f1-score": 0.9213483146067416,
+      "support": 42.0
+    },
+    "cashier": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 4.0
+    },
+    "cbapa_office": {
+      "precision": 0.8309859154929577,
+      "recall": 0.9672131147540983,
+      "f1-score": 0.8939393939393939,
+      "support": 61.0
+    },
+    "central_supply": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 58.0
+    },
+    "college": {
+      "precision": 0.8419182948490231,
+      "recall": 0.9854469854469855,
+      "f1-score": 0.9080459770114943,
+      "support": 481.0
+    },
+    "commission_on_audit": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 7.0
+    },
+    "culture_and_the_arts_office": {
+      "precision": 1.0,
+      "recall": 0.971830985915493,
+      "f1-score": 0.9857142857142858,
+      "support": 71.0
+    },
+    "dean_office": {
+      "precision": 1.0,
+      "recall": 0.9986631016042781,
+      "f1-score": 0.9993311036789297,
+      "support": 748.0
+    },
+    "documents_records": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 2.0
+    },
+    "eteeap": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 2.0
+    },
+    "facilities": {
+      "precision": 0.9724770642201835,
+      "recall": 0.9814814814814815,
+      "f1-score": 0.9769585253456221,
+      "support": 216.0
+    },
+    "faculty": {
+      "precision": 0.9915254237288136,
+      "recall": 0.9590163934426229,
+      "f1-score": 0.975,
+      "support": 244.0
+    },
+    "food": {
+      "precision": 1.0,
+      "recall": 0.9583333333333334,
+      "f1-score": 0.9787234042553191,
+      "support": 72.0
+    },
+    "human_resources": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 6.0
+    },
+    "ict": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 5.0
+    },
+    "internal_audit": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 6.0
+    },
+    "laboratory": {
+      "precision": 0.9771428571428571,
+      "recall": 1.0,
+      "f1-score": 0.9884393063583815,
+      "support": 171.0
+    },
+    "legal_land": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 3.0
+    },
+    "library": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 49.0
+    },
+    "management_information": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 4.0
+    },
+    "parking": {
+      "precision": 1.0,
+      "recall": 0.9627659574468085,
+      "f1-score": 0.981029810298103,
+      "support": 188.0
+    },
+    "president_office": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 12.0
+    },
+    "principal_office": {
+      "precision": 0.9848484848484849,
+      "recall": 0.9848484848484849,
+      "f1-score": 0.9848484848484849,
+      "support": 66.0
+    },
+    "project_management": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 3.0
+    },
+    "public_assistance": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 7.0
+    },
+    "quality_assurance": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 3.0
+    },
+    "registrar": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 3.0
+    },
+    "restroom": {
+      "precision": 0.9984301412872841,
+      "recall": 0.9724770642201835,
+      "f1-score": 0.9852827265685515,
+      "support": 654.0
+    },
+    "room": {
+      "precision": 0.9945742904841403,
+      "recall": 0.9683055668427468,
+      "f1-score": 0.9812641548280832,
+      "support": 2461.0
+    },
+    "sbo_office": {
+      "precision": 0.9761904761904762,
+      "recall": 0.9761904761904762,
+      "f1-score": 0.9761904761904762,
+      "support": 84.0
+    },
+    "security_officer": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 4.0
+    },
+    "student_lounge": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 48.0
+    },
+    "supply_property": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 2.0
+    },
+    "testing_center": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 13.0
+    },
+    "university_board_secretary": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 4.0
+    },
+    "university_legal": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 3.0
+    },
+    "vice_dean_office": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 52.0
+    },
+    "vp_academic_affairs": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 10.0
+    },
+    "vp_administration_finance": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 9.0
+    },
+    "vp_planning_development": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 10.0
+    },
+    "vp_research_development_extension_training": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 9.0
+    },
+    "vsc_office": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 53.0
+    },
+    "accuracy": 0.9771926882441724,
+    "macro avg": {
+      "precision": 0.9875651860839142,
+      "recall": 0.9925058538159438,
+      "f1-score": 0.9896914658587526,
+      "support": 5963.0
+    },
+    "weighted avg": {
+      "precision": 0.9797066003112463,
+      "recall": 0.9771926882441724,
+      "f1-score": 0.9777957852651314,
+      "support": 5963.0
+    }
+  },
+  "sklearn_version": "1.9.1",
+  "limitations": "Validate with independent human-written queries. Probability scores are not calibrated. This model does not resolve buildings, room numbers, coordinates or distances."
+}
