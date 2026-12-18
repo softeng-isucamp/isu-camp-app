@@ -12,8 +12,27 @@ const double _degToRad = math.pi / 180.0;
 /// length check) so repeated live-navigation ticks avoid Vincenty math and
 /// per-segment allocations.
 class RoutePolylineMetrics {
-  RoutePolylineMetrics._({
+  static final Expando<RoutePolylineMetrics> _cache =
+      Expando<RoutePolylineMetrics>('RoutePolylineMetrics');
+
+  final int pointCount;
+  final double refLat;
+  final double refLon;
+  final double latScale;
+  final double lonScale;
+  final Float64List lat;
+  final Float64List lon;
+  final Float64List dx;
+  final Float64List dy;
+  final Float64List square;
+  final Float64List cumulative;
+
+  static const Distance _geodesicDistance = Distance();
+
+  const RoutePolylineMetrics._({
     required this.pointCount,
+    required this.refLat,
+    required this.refLon,
     required this.latScale,
     required this.lonScale,
     required this.lat,
@@ -23,19 +42,6 @@ class RoutePolylineMetrics {
     required this.square,
     required this.cumulative,
   });
-
-  static final Expando<RoutePolylineMetrics> _cache =
-      Expando<RoutePolylineMetrics>('RoutePolylineMetrics');
-
-  final int pointCount;
-  final double latScale;
-  final double lonScale;
-  final Float64List lat;
-  final Float64List lon;
-  final Float64List dx;
-  final Float64List dy;
-  final Float64List square;
-  final Float64List cumulative;
 
   double get totalMeters => cumulative[pointCount - 1];
 
@@ -51,7 +57,10 @@ class RoutePolylineMetrics {
 
   static RoutePolylineMetrics _build(List<LatLng> points) {
     final n = points.length;
-    final refLatRad = points[n >> 1].latitude * _degToRad;
+    final refPoint = points[n >> 1];
+    final refLat = refPoint.latitude;
+    final refLon = refPoint.longitude;
+    final refLatRad = refLat * _degToRad;
     final latScale = 111132.92 -
         559.82 * math.cos(2 * refLatRad) +
         1.175 * math.cos(4 * refLatRad) -
@@ -92,6 +101,8 @@ class RoutePolylineMetrics {
 
     return RoutePolylineMetrics._(
       pointCount: n,
+      refLat: refLat,
+      refLon: refLon,
       latScale: latScale,
       lonScale: lonScale,
       lat: lat,
@@ -103,9 +114,17 @@ class RoutePolylineMetrics {
     );
   }
 
+  bool _isLocal(double latitude, double longitude) =>
+      (latitude - refLat).abs() <= 1.0 && (longitude - refLon).abs() <= 1.0;
+
   /// Fast local-tangent WGS84 distance in meters matching `latlong2`'s
-  /// `Distance()` integer-meter rounding across campus distances.
+  /// `Distance()` integer-meter rounding across campus distances, with exact
+  /// geodesic fallback for distant coordinates.
   double distanceBetween(LatLng a, LatLng b) {
+    if (!_isLocal(a.latitude, a.longitude) ||
+        !_isLocal(b.latitude, b.longitude)) {
+      return _geodesicDistance(a, b);
+    }
     final dLat = (b.latitude - a.latitude) * latScale;
     final dLon = (b.longitude - a.longitude) * lonScale;
     return math.sqrt(dLat * dLat + dLon * dLon).roundToDouble();
@@ -115,8 +134,14 @@ class RoutePolylineMetrics {
       {double fromMeters = 0, double toMeters = double.infinity}) {
     final n = pointCount;
     final total = cumulative[n - 1];
+    if (fromMeters > toMeters) {
+      return RouteProjection(0, double.infinity, total);
+    }
     final posLat = position.latitude;
     final posLon = position.longitude;
+    if (!_isLocal(posLat, posLon)) {
+      return _locateGeodesic(position, fromMeters: fromMeters, toMeters: toMeters);
+    }
     final latS = latScale;
     final lonS = lonScale;
 
@@ -181,11 +206,54 @@ class RoutePolylineMetrics {
     return RouteProjection(along, away, total);
   }
 
+  RouteProjection _locateGeodesic(LatLng position,
+      {double fromMeters = 0, double toMeters = double.infinity}) {
+    final n = pointCount;
+    final total = cumulative[n - 1];
+    var along = 0.0;
+    var away = fromMeters <= 0
+        ? _geodesicDistance(position, LatLng(lat[0], lon[0]))
+        : double.infinity;
+    final scale = math.cos(position.latitude * _degToRad);
+    for (var i = 1; i < n; i++) {
+      final start = cumulative[i - 1];
+      if (start > toMeters) break;
+      final end = cumulative[i];
+      if (end < fromMeters) continue;
+      final aLat = lat[i - 1];
+      final aLon = lon[i - 1];
+      final bLat = lat[i];
+      final bLon = lon[i];
+      final sdx = (bLon - aLon) * scale;
+      final sdy = bLat - aLat;
+      final px = (position.longitude - aLon) * scale;
+      final py = position.latitude - aLat;
+      final sq = sdx * sdx + sdy * sdy;
+      final length = end - start;
+      final t = sq == 0
+          ? 0.0
+          : ((px * sdx + py * sdy) / sq).clamp(
+              length == 0
+                  ? 0.0
+                  : ((fromMeters - start) / length).clamp(0.0, 1.0),
+              length == 0
+                  ? 1.0
+                  : ((toMeters - start) / length).clamp(0.0, 1.0));
+      final projected = LatLng(aLat + sdy * t, aLon + (bLon - aLon) * t);
+      final separation = _geodesicDistance(position, projected);
+      if (separation < away) {
+        away = separation;
+        along = start + length * t;
+      }
+    }
+    return RouteProjection(along, away, total);
+  }
+
   /// Returns [points] trimmed from [walkedMeters] forward using binary search.
   List<LatLng> ahead(List<LatLng> points, double walkedMeters) {
     final n = pointCount;
     if (n == 0) return const [];
-    if (walkedMeters <= 0) return points;
+    if (walkedMeters.isNaN || walkedMeters <= 0) return points;
     if (n == 1 || walkedMeters >= cumulative[n - 1]) {
       return [points.last];
     }
@@ -208,7 +276,7 @@ class RoutePolylineMetrics {
     final a = points[i - 1];
     final b = points[i];
     final remaining = n - i;
-    final result = List<LatLng>.filled(remaining + 1, b);
+    final result = List<LatLng>.filled(remaining + 1, b, growable: true);
     result[0] = LatLng(
       a.latitude + (b.latitude - a.latitude) * t,
       a.longitude + (b.longitude - a.longitude) * t,

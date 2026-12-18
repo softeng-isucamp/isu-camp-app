@@ -150,6 +150,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
   // High-frequency location and navigation state live in ValueNotifiers so
   // GPS fixes and camera ticks only update the tiny subtrees that display them.
   final ValueNotifier<LatLng?> _currentUserLocation = ValueNotifier(null);
+  final ValueNotifier<bool> _hasUserLocation = ValueNotifier(false);
   final ValueNotifier<String?> _locationStatus = ValueNotifier(null);
   final ValueNotifier<bool> _isLocating = ValueNotifier(false);
   bool _hasSelectedOrigin = false;
@@ -385,6 +386,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
   void initState() {
     super.initState();
     OfflinePackService.instance.addListener(_onOfflinePackChanged);
+    _currentUserLocation.addListener(_syncHasUserLocation);
     _searchFocusNode.addListener(() {
       if (mounted) setState(() {});
     });
@@ -395,6 +397,13 @@ class _MapViewScreenState extends State<MapViewScreen> {
       _checkOfflineMapUpdate();
       _loadRecentHistory();
     });
+  }
+
+  void _syncHasUserLocation() {
+    final hasLocation = _currentUserLocation.value != null;
+    if (_hasUserLocation.value != hasLocation) {
+      _hasUserLocation.value = hasLocation;
+    }
   }
 
   void _onOfflinePackChanged() {
@@ -428,6 +437,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
       _isLoadingBuildings = true;
       _buildingsError = null;
       isuCampusBuildings.clear();
+      _buildingsVersion++;
     });
     try {
       final buildings = await CampusService.fetchBuildings();
@@ -457,7 +467,9 @@ class _MapViewScreenState extends State<MapViewScreen> {
     _navigationPosition.dispose();
     _navigationHeading.dispose();
     _deviceHeading.dispose();
+    _currentUserLocation.removeListener(_syncHasUserLocation);
     _currentUserLocation.dispose();
+    _hasUserLocation.dispose();
     _locationStatus.dispose();
     _isLocating.dispose();
     _liveProgress.dispose();
@@ -1169,6 +1181,9 @@ class _MapViewScreenState extends State<MapViewScreen> {
       _selectedCategoryFilter,
       _remoteSearchQuery,
       _remoteSearchResults,
+      query.isNotEmpty && _remoteSearchResults == null
+          ? _currentUserLocation.value
+          : null,
     );
     if (key == _filteredBuildingsKey) return _filteredBuildingsCache;
     _filteredBuildingsKey = key;
@@ -1879,7 +1894,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
     );
   }
 
-  /// Building icons rendered in a Flow that repositions directly on camera
+  /// Building icons rendered in a `_ProjectedMarkersLayer` that repositions directly on camera
   /// updates without rebuilding MarkerLayer/Positioned/Transform widgets.
   /// Inner icon subtrees are cached across zoom fade steps.
   Widget _buildingIconLayer(List<CampusBuilding> mapBuildings) {
@@ -2283,19 +2298,28 @@ class _MapViewScreenState extends State<MapViewScreen> {
                         NavigationOriginType.currentLocation))
                   Positioned.fill(
                     child: IgnorePointer(
-                      child: _ProjectedMarkersLayer(
-                        cameraNotifier: _cameraNotifier,
-                        locationNotifier: _currentUserLocation,
-                        fallbackCamera: () => _mapController.camera,
-                        itemSize: const Size(112, 112),
-                        itemOffset: const Offset(-56, -56),
-                        children: [
-                          ValueListenableBuilder<double?>(
-                            valueListenable: _deviceHeading,
-                            builder: (context, heading, _) =>
-                                LocationPuck(heading: heading),
-                          ),
-                        ],
+                      child: RepaintBoundary(
+                        child: ValueListenableBuilder<bool>(
+                          valueListenable: _hasUserLocation,
+                          builder: (context, hasLocation, _) {
+                            if (!hasLocation) return const SizedBox.shrink();
+                            return _ProjectedMarkersLayer(
+                              cameraNotifier: _cameraNotifier,
+                              locationNotifier: _currentUserLocation,
+                              fallbackCamera: () => _mapController.camera,
+                              itemSize: const Size(112, 112),
+                              itemOffset: const Offset(-56, -56),
+                              rotateWithMap: true,
+                              children: [
+                                ValueListenableBuilder<double?>(
+                                  valueListenable: _deviceHeading,
+                                  builder: (context, heading, _) =>
+                                      LocationPuck(heading: heading),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
                       ),
                     ),
                   ),
@@ -3021,6 +3045,7 @@ class _ProjectedMarkersLayer extends MultiChildRenderObjectWidget {
     required this.itemOffset,
     this.projectedPointsFor,
     this.locationNotifier,
+    this.rotateWithMap = false,
     required super.children,
   });
 
@@ -3030,6 +3055,7 @@ class _ProjectedMarkersLayer extends MultiChildRenderObjectWidget {
   final Offset itemOffset;
   final List<Offset> Function(Crs crs)? projectedPointsFor;
   final ValueListenable<LatLng?>? locationNotifier;
+  final bool rotateWithMap;
 
   @override
   _RenderProjectedMarkers createRenderObject(BuildContext context) =>
@@ -3040,6 +3066,7 @@ class _ProjectedMarkersLayer extends MultiChildRenderObjectWidget {
         itemOffset: itemOffset,
         projectedPointsFor: projectedPointsFor,
         locationNotifier: locationNotifier,
+        rotateWithMap: rotateWithMap,
       );
 
   @override
@@ -3053,7 +3080,8 @@ class _ProjectedMarkersLayer extends MultiChildRenderObjectWidget {
       ..itemSize = itemSize
       ..itemOffset = itemOffset
       ..projectedPointsFor = projectedPointsFor
-      ..locationNotifier = locationNotifier;
+      ..locationNotifier = locationNotifier
+      ..rotateWithMap = rotateWithMap;
   }
 }
 
@@ -3068,11 +3096,13 @@ class _RenderProjectedMarkers extends RenderBox
     required Offset itemOffset,
     required List<Offset> Function(Crs crs)? projectedPointsFor,
     required ValueListenable<LatLng?>? locationNotifier,
+    required bool rotateWithMap,
   })  : _cameraNotifier = cameraNotifier,
         _itemSize = itemSize,
         _itemOffset = itemOffset,
         _projectedPointsFor = projectedPointsFor,
-        _locationNotifier = locationNotifier;
+        _locationNotifier = locationNotifier,
+        _rotateWithMap = rotateWithMap;
 
   ValueListenable<MapCamera?> _cameraNotifier;
   set cameraNotifier(ValueListenable<MapCamera?> value) {
@@ -3120,6 +3150,13 @@ class _RenderProjectedMarkers extends RenderBox
     markNeedsPaint();
   }
 
+  bool _rotateWithMap;
+  set rotateWithMap(bool value) {
+    if (_rotateWithMap == value) return;
+    _rotateWithMap = value;
+    markNeedsPaint();
+  }
+
   // Cached camera/input snapshot so _updatePositions() runs at most once per
   // camera, location, CRS, size, or marker-list change with zero relayout.
   bool _positionsDirty = true;
@@ -3152,6 +3189,7 @@ class _RenderProjectedMarkers extends RenderBox
   void _onCameraOrLocationChanged() {
     _positionsDirty = true;
     markNeedsPaint();
+    markNeedsSemanticsUpdate();
   }
 
   @override
@@ -3165,7 +3203,7 @@ class _RenderProjectedMarkers extends RenderBox
   bool get sizedByParent => true;
 
   @override
-  bool get isRepaintBoundary => _locationNotifier != null;
+  bool get isRepaintBoundary => false;
 
   @override
   Size computeDryLayout(BoxConstraints constraints) => constraints.biggest;
@@ -3183,7 +3221,10 @@ class _RenderProjectedMarkers extends RenderBox
   }
 
   void _updatePositions() {
-    final camera = _cameraNotifier.value ?? fallbackCamera();
+    // Always read the live camera synchronously from fallbackCamera() so
+    // viewport resizes never lag by a frame while MapEventNonRotatedSizeChange
+    // is deferred to a post-frame callback.
+    final camera = fallbackCamera();
     final zoom = camera.zoom;
     final center = camera.center;
     final lat = center.latitude;
@@ -3303,13 +3344,42 @@ class _RenderProjectedMarkers extends RenderBox
   }
 
   @override
-  void paint(PaintingContext context, Offset offset) {
+  void visitChildrenForSemantics(RenderObjectVisitor visitor) {
     _updatePositions();
     var child = firstChild;
     while (child != null) {
       final parentData = child.parentData! as _MarkerParentData;
       if (parentData.visible) {
-        context.paintChild(child, parentData.offset + offset);
+        visitor(child);
+      }
+      child = parentData.nextSibling;
+    }
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    _updatePositions();
+    final rot = _rotateWithMap ? _lastRot : 0.0;
+    final halfW = _itemSize.width * 0.5;
+    final halfH = _itemSize.height * 0.5;
+    var child = firstChild;
+    while (child != null) {
+      final parentData = child.parentData! as _MarkerParentData;
+      if (parentData.visible) {
+        final childOffset = parentData.offset + offset;
+        if (rot != 0.0 && rot.isFinite) {
+          final cx = childOffset.dx + halfW;
+          final cy = childOffset.dy + halfH;
+          final canvas = context.canvas;
+          canvas.save();
+          canvas.translate(cx, cy);
+          canvas.rotate(rot);
+          canvas.translate(-cx, -cy);
+          context.paintChild(child, childOffset);
+          canvas.restore();
+        } else {
+          context.paintChild(child, childOffset);
+        }
       }
       child = parentData.nextSibling;
     }

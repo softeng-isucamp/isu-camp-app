@@ -22,16 +22,18 @@ enum RouteType {
 List<LatLng> _parseLatLngList(List<dynamic>? raw) =>
     raw == null || raw.isEmpty
         ? const <LatLng>[]
-        : List<LatLng>.generate(
-            raw.length,
-            (i) {
-              final point = raw[i] as List;
-              return LatLng(
-                (point[0] as num).toDouble(),
-                (point[1] as num).toDouble(),
-              );
-            },
-            growable: false,
+        : List<LatLng>.unmodifiable(
+            List<LatLng>.generate(
+              raw.length,
+              (i) {
+                final point = raw[i] as List;
+                return LatLng(
+                  (point[0] as num).toDouble(),
+                  (point[1] as num).toDouble(),
+                );
+              },
+              growable: false,
+            ),
           );
 
 class WalkingRouteStep {
@@ -74,17 +76,11 @@ class WalkingRoute {
   final String startNodeName;
   final List<WalkingRouteStep> steps;
 
-  static const Map<String, TransportMode> _transportModeByName = {
-    'car': TransportMode.car,
-    'motorcycle': TransportMode.motorcycle,
-    'bicycle': TransportMode.bicycle,
-    'walking': TransportMode.walking,
-  };
+  static final Map<String, TransportMode> _transportModeByName =
+      TransportMode.values.asNameMap();
 
-  static const Map<String, RouteType> _routeTypeByName = {
-    'shortest': RouteType.shortest,
-    'comfortableShaded': RouteType.comfortableShaded,
-  };
+  static final Map<String, RouteType> _routeTypeByName =
+      RouteType.values.asNameMap();
 
   static TransportMode _parseTransportMode(String name) =>
       _transportModeByName[name] ??
@@ -97,17 +93,19 @@ class WalkingRoute {
   static List<WalkingRouteStep> _parseSteps(List<dynamic>? rawSteps) =>
       rawSteps == null || rawSteps.isEmpty
           ? const <WalkingRouteStep>[]
-          : List<WalkingRouteStep>.generate(
-              rawSteps.length,
-              (i) {
-                final step = rawSteps[i];
-                return WalkingRouteStep.fromJson(
-                  step is Map<String, dynamic>
-                      ? step
-                      : Map<String, dynamic>.from(step as Map),
-                );
-              },
-              growable: false,
+          : List<WalkingRouteStep>.unmodifiable(
+              List<WalkingRouteStep>.generate(
+                rawSteps.length,
+                (i) {
+                  final step = rawSteps[i];
+                  return WalkingRouteStep.fromJson(
+                    step is Map<String, dynamic>
+                        ? step
+                        : Map<String, dynamic>.from(step as Map),
+                  );
+                },
+                growable: false,
+              ),
             );
 
   WalkingRoute.fromJson(Map<String, dynamic> json)
@@ -199,18 +197,8 @@ class CampusRoom {
         'description': description,
       };
 
-  static const Map<String, RoomCategory> _categoryByName = {
-    'room': RoomCategory.room,
-    'laboratory': RoomCategory.laboratory,
-    'office': RoomCategory.office,
-    'restroom': RoomCategory.restroom,
-    'administrative': RoomCategory.administrative,
-    'faculty': RoomCategory.faculty,
-    'classroom': RoomCategory.classroom,
-    'studyArea': RoomCategory.studyArea,
-    'facility': RoomCategory.facility,
-    'parking': RoomCategory.parking,
-  };
+  static final Map<String, RoomCategory> _categoryByName =
+      RoomCategory.values.asNameMap();
 
   factory CampusRoom.fromJson(Map<String, dynamic> json) {
     final rawLat = json['latitude'];
@@ -351,17 +339,19 @@ class CampusBuilding {
   static List<CampusRoom> _parseRooms(List<dynamic>? raw) =>
       raw == null || raw.isEmpty
           ? const <CampusRoom>[]
-          : List<CampusRoom>.generate(
-              raw.length,
-              (i) {
-                final row = raw[i];
-                return CampusRoom.fromJson(
-                  row is Map<String, dynamic>
-                      ? row
-                      : Map<String, dynamic>.from(row as Map),
-                );
-              },
-              growable: false,
+          : List<CampusRoom>.unmodifiable(
+              List<CampusRoom>.generate(
+                raw.length,
+                (i) {
+                  final row = raw[i];
+                  return CampusRoom.fromJson(
+                    row is Map<String, dynamic>
+                        ? row
+                        : Map<String, dynamic>.from(row as Map),
+                  );
+                },
+                growable: false,
+              ),
             );
 
   factory CampusBuilding.fromJson(Map<String, dynamic> json) => CampusBuilding(

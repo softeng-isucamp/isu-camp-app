@@ -65,8 +65,13 @@ class MyApp extends StatefulWidget {
 }
 
 class _MyAppState extends State<MyApp> {
-  late final Future<LaunchSession> _launchSession =
-      AccountSession.restoreOnLaunch();
+  late final Future<LaunchSession> _launchSession;
+
+  @override
+  void initState() {
+    super.initState();
+    _launchSession = AccountSession.restoreOnLaunch();
+  }
 
   @override
   Widget build(BuildContext context) {

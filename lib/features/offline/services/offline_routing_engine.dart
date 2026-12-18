@@ -330,6 +330,7 @@ class _CompiledModeGraph {
 class _BaseGraph {
   final int nodeCount;
   final List<String> nodeIds;
+  final Int32List nodeInsertionOrder;
   final Float64List nodeLat;
   final Float64List nodeLng;
   final List<Object?> startNodeNames;
@@ -340,6 +341,7 @@ class _BaseGraph {
   const _BaseGraph({
     required this.nodeCount,
     required this.nodeIds,
+    required this.nodeInsertionOrder,
     required this.nodeLat,
     required this.nodeLng,
     required this.startNodeNames,
@@ -408,6 +410,14 @@ class _BaseGraph {
       if (node.isMainGate) {
         mainGateIndices.add(idx);
       }
+    }
+
+    // Preserve rawNodes insertion order for currentLocation tie-breaking parity
+    // with Python's dict iteration order.
+    final nodeInsertionOrder = Int32List(nodeCount);
+    var insertPos = 0;
+    for (final id in nodeMap.keys) {
+      nodeInsertionOrder[insertPos++] = nodeIndex[id]!;
     }
 
     // Aggregate allowed transport mode bitmasks per pathway_id.
@@ -607,6 +617,7 @@ class _BaseGraph {
     return _BaseGraph(
       nodeCount: nodeCount,
       nodeIds: nodeIds,
+      nodeInsertionOrder: nodeInsertionOrder,
       nodeLat: nodeLat,
       nodeLng: nodeLng,
       startNodeNames: startNodeNames,
@@ -665,10 +676,11 @@ class _BaseGraph {
       }
     }
 
-    // Populate flat edge list in nodeIds-sorted order to match original
-    // iteration order for currentLocation tie-breaking.
+    // Populate flat edge list in rawNodes insertion order to match Python's
+    // dict iteration order for currentLocation tie-breaking.
     final allEdges = <_CompiledEdge>[];
-    for (var src = 0; src < nodeCount; src++) {
+    for (var k = 0; k < nodeCount; k++) {
+      final src = nodeInsertionOrder[k];
       final outgoing = adjacency[src];
       for (var j = 0; j < outgoing.length; j++) {
         final edge = outgoing[j];
@@ -1183,6 +1195,7 @@ class OfflineRoutingEngine {
         }
       }
     }
+    edgeList.clear();
 
     return {
       'type': shaded ? 'comfortableShaded' : 'shortest',

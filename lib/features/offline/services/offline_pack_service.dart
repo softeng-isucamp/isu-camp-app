@@ -88,6 +88,14 @@ class OfflinePackService extends ChangeNotifier {
   /// instead of opening a fresh pool for every tile.
   http.Client get _http => _client ?? (_fallbackClient ??= http.Client());
 
+  void _clearLoadedPack() {
+    _bundle = null;
+    _buildings = null;
+    _manifest = null;
+    _routingEngine = null;
+    _routingGraphRef = null;
+  }
+
   /// Reads whatever is already on disk. Safe to call more than once.
   Future<void> load() async {
     // A running download already owns the status; re-reading would undo it.
@@ -108,6 +116,7 @@ class OfflinePackService extends ChangeNotifier {
         );
       }
     } on FormatException {
+      _clearLoadedPack();
       _update(const OfflinePackStatus());
       return;
     }
@@ -118,6 +127,7 @@ class OfflinePackService extends ChangeNotifier {
     if (meta == null ||
         bundle == null ||
         (manifest != null && bundle['version'] != manifest.version)) {
+      _clearLoadedPack();
       _update(const OfflinePackStatus());
       return;
     }
