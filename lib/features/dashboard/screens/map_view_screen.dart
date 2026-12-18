@@ -592,9 +592,13 @@ class _MapViewScreenState extends State<MapViewScreen> {
     final insideCampus = isuEchagueBounds.contains(next);
     _navigationPosition.value = next;
     _currentUserLocation.value = next;
+    final activeQuery = _searchController.text.trim();
+    final usingLocalSearch = activeQuery.isNotEmpty &&
+        (_remoteSearchResults == null || _remoteSearchQuery != activeQuery);
     _locationStatus.value = insideCampus
         ? null
         : 'You are outside the supported ISU Echague campus area.';
+    var triggeredRebuild = false;
     if (_selectedOrigin.type == NavigationOriginType.currentLocation) {
       final hadSelectedOrigin = _hasSelectedOrigin;
       _selectedOrigin = NavigationOrigin(
@@ -607,6 +611,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
       if (_navigationState == NavigationUiState.chooseRoute &&
           hadSelectedOrigin != _hasSelectedOrigin) {
         setState(() {});
+        triggeredRebuild = true;
       }
     } else if (!_hasSelectedOrigin &&
         _navigationState == NavigationUiState.chooseRoute &&
@@ -614,6 +619,10 @@ class _MapViewScreenState extends State<MapViewScreen> {
       // A fix that arrives before any starting point is chosen becomes
       // the default. A starting point the user picked is never replaced.
       setState(_applyDefaultOrigin);
+      triggeredRebuild = true;
+    }
+    if (usingLocalSearch && !triggeredRebuild) {
+      setState(() {});
     }
 
     // Only trusted fixes count as movement.
@@ -1175,15 +1184,15 @@ class _MapViewScreenState extends State<MapViewScreen> {
 
   List<CampusBuilding> _getFilteredBuildings() {
     final query = _searchController.text.trim();
+    final usingLocalSearch = query.isNotEmpty &&
+        (_remoteSearchResults == null || _remoteSearchQuery != query);
     final key = (
       _buildingsVersion,
       query,
       _selectedCategoryFilter,
       _remoteSearchQuery,
       _remoteSearchResults,
-      query.isNotEmpty && _remoteSearchResults == null
-          ? _currentUserLocation.value
-          : null,
+      usingLocalSearch ? _currentUserLocation.value : null,
     );
     if (key == _filteredBuildingsKey) return _filteredBuildingsCache;
     _filteredBuildingsKey = key;
@@ -3356,29 +3365,52 @@ class _RenderProjectedMarkers extends RenderBox
     }
   }
 
+  Matrix4 _childRotationTransform(Offset childOffset, double rot) {
+    final halfW = _itemSize.width * 0.5;
+    final halfH = _itemSize.height * 0.5;
+    final cx = childOffset.dx + halfW;
+    final cy = childOffset.dy + halfH;
+    return Matrix4.identity()
+      ..translateByDouble(cx, cy, 0.0, 1.0)
+      ..rotateZ(rot)
+      ..translateByDouble(-cx, -cy, 0.0, 1.0);
+  }
+
+  @override
+  void applyPaintTransform(RenderBox child, Matrix4 transform) {
+    final parentData = child.parentData! as _MarkerParentData;
+    final rot = _rotateWithMap ? _lastRot : 0.0;
+    if (rot != 0.0 && rot.isFinite) {
+      final childTransform = _childRotationTransform(parentData.offset, rot)
+        ..translateByDouble(parentData.offset.dx, parentData.offset.dy, 0.0, 1.0);
+      transform.multiply(childTransform);
+    } else {
+      transform.translateByDouble(
+          parentData.offset.dx, parentData.offset.dy, 0.0, 1.0);
+    }
+  }
+
   @override
   void paint(PaintingContext context, Offset offset) {
     _updatePositions();
     final rot = _rotateWithMap ? _lastRot : 0.0;
-    final halfW = _itemSize.width * 0.5;
-    final halfH = _itemSize.height * 0.5;
     var child = firstChild;
     while (child != null) {
       final parentData = child.parentData! as _MarkerParentData;
       if (parentData.visible) {
-        final childOffset = parentData.offset + offset;
         if (rot != 0.0 && rot.isFinite) {
-          final cx = childOffset.dx + halfW;
-          final cy = childOffset.dy + halfH;
-          final canvas = context.canvas;
-          canvas.save();
-          canvas.translate(cx, cy);
-          canvas.rotate(rot);
-          canvas.translate(-cx, -cy);
-          context.paintChild(child, childOffset);
-          canvas.restore();
+          final currentChild = child;
+          final childOffset = parentData.offset;
+          context.pushTransform(
+            needsCompositing,
+            offset,
+            _childRotationTransform(childOffset, rot),
+            (innerContext, innerOffset) {
+              innerContext.paintChild(currentChild, childOffset + innerOffset);
+            },
+          );
         } else {
-          context.paintChild(child, childOffset);
+          context.paintChild(child, parentData.offset + offset);
         }
       }
       child = parentData.nextSibling;

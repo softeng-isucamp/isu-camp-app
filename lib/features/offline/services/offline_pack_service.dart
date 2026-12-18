@@ -225,11 +225,7 @@ class OfflinePackService extends ChangeNotifier {
     await _activeDownload;
     if (!_store.isSupported) return;
     await _store.deleteAll();
-    _bundle = null;
-    _buildings = null;
-    _manifest = null;
-    _routingEngine = null;
-    _routingGraphRef = null;
+    _clearLoadedPack();
     _update(const OfflinePackStatus());
   }
 

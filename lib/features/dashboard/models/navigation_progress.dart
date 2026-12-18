@@ -146,11 +146,11 @@ class RoutePolylineMetrics {
     final lonS = lonScale;
 
     var along = 0.0;
-    var awaySq = double.infinity;
+    var away = double.infinity;
     if (fromMeters <= 0) {
       final fx = (posLon - lon[0]) * lonS;
       final fy = (posLat - lat[0]) * latS;
-      awaySq = fx * fx + fy * fy;
+      away = math.sqrt(fx * fx + fy * fy).roundToDouble();
     }
 
     if (n > 1) {
@@ -193,16 +193,14 @@ class RoutePolylineMetrics {
                     : ((toMeters - start) / length).clamp(0.0, 1.0));
         final rx = px - sdx * t;
         final ry = py - sdy * t;
-        final sepSq = rx * rx + ry * ry;
-        if (sepSq < awaySq) {
-          awaySq = sepSq;
+        final sep = math.sqrt(rx * rx + ry * ry).roundToDouble();
+        if (sep < away) {
+          away = sep;
           along = start + length * t;
         }
       }
     }
 
-    final away =
-        awaySq.isFinite ? math.sqrt(awaySq).roundToDouble() : double.infinity;
     return RouteProjection(along, away, total);
   }
 

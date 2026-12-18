@@ -82,4 +82,24 @@ void main() {
     expect(duplicate.totalMeters, 0);
     expect(duplicate.alongMeters, 0);
   });
+
+  test('out-and-back overlapping route prefers earlier leg on whole-meter ties',
+      () {
+    const start = LatLng(16.7200, 121.6900);
+    const turn = LatLng(16.7208, 121.6900);
+    final points = [start, turn, start];
+    for (var step = 1; step <= 20; step++) {
+      final frac = step / 25.0;
+      final pos = LatLng(
+        start.latitude + (turn.latitude - start.latitude) * frac,
+        start.longitude,
+      );
+      final projection = RouteProjection.locate(points, pos);
+      expect(
+        projection.alongMeters,
+        lessThan(projection.totalMeters / 2),
+        reason: 'step=$step should snap to outbound leg, not return leg',
+      );
+    }
+  });
 }

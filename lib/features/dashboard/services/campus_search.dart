@@ -160,6 +160,7 @@ class CampusSearch {
   static final _officeOfRe = RegExp(
       r'office of (?:the )?(vice dean|dean|vice president|president|registrar)');
   static final _constraintRe = RegExp(r'\b(?:in|inside|at|of)\s+\S+');
+  static final _crWordRe = RegExp(r'\bcr\b');
 
   static const _collegeAcronyms = {
     'ccsict',
@@ -382,7 +383,7 @@ class CampusSearch {
         combined.contains('comfort room') ||
         combined.contains('toilet') ||
         combined.contains('washroom') ||
-        combined.contains(' cr ')) {
+        _crWordRe.hasMatch(combined)) {
       selfMask |= _bBitRestroom;
     }
 
@@ -454,8 +455,8 @@ class CampusSearch {
               rt.contains('comfort room') ||
               rt.contains('toilet') ||
               rt.contains('washroom') ||
-              rt.contains(' cr ') ||
-              (r.description ?? '').toLowerCase().contains(' cr '))) {
+              _crWordRe.hasMatch(rt) ||
+              _crWordRe.hasMatch((r.description ?? '').toLowerCase()))) {
         roomMask |= _bBitRestroom;
       }
     }
