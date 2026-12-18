@@ -57,8 +57,16 @@ Future<void> _loadBundledFonts() async {
   }
 }
 
-class MyApp extends StatelessWidget {
+class MyApp extends StatefulWidget {
   const MyApp({super.key});
+
+  @override
+  State<MyApp> createState() => _MyAppState();
+}
+
+class _MyAppState extends State<MyApp> {
+  late final Future<LaunchSession> _launchSession =
+      AccountSession.restoreOnLaunch();
 
   @override
   Widget build(BuildContext context) {
@@ -68,7 +76,7 @@ class MyApp extends StatelessWidget {
       theme: AppTheme.light,
       navigatorKey: AccountSession.navigatorKey,
       home: FutureBuilder<LaunchSession>(
-        future: AccountSession.restoreOnLaunch(),
+        future: _launchSession,
         builder: (context, snapshot) {
           if (!snapshot.hasData) {
             return const Scaffold(

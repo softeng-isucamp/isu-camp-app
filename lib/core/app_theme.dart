@@ -8,7 +8,9 @@ abstract final class AppTheme {
   static const controlSize = 48.0;
   static const radius = 14.0;
 
-  static ThemeData get light {
+  static final ThemeData light = _buildLight();
+
+  static ThemeData _buildLight() {
     final scheme = ColorScheme.fromSeed(seedColor: green).copyWith(
       primary: green,
       secondary: gold,

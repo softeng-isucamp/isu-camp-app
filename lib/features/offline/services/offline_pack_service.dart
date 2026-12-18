@@ -13,7 +13,6 @@ import '../../dashboard/models/campus_models.dart';
 import '../models/offline_pack.dart';
 import 'offline_file_store.dart';
 import 'offline_routing_engine.dart';
-import 'offline_tile_math.dart';
 
 /// Relative cache key for one campus photo.
 ///
@@ -67,6 +66,8 @@ class OfflinePackService extends ChangeNotifier {
   OfflinePackStatus _status = const OfflinePackStatus();
   Map<String, dynamic>? _bundle;
   List<CampusBuilding>? _buildings;
+  OfflineRoutingEngine? _routingEngine;
+  Object? _routingGraphRef;
   bool _pauseRequested = false;
   final Map<String, int> _receivedBytes = {};
   OfflinePackManifest? _manifest;
@@ -98,9 +99,13 @@ class OfflinePackService extends ChangeNotifier {
     final meta = await _readJson(_metaPath);
     OfflinePackManifest? manifest;
     try {
-      if (meta?['manifest'] is Map) {
+      final rawManifest = meta?['manifest'];
+      if (rawManifest is Map) {
         manifest = OfflinePackManifest.fromJson(
-            Map<String, dynamic>.from(meta!['manifest'] as Map));
+          rawManifest is Map<String, dynamic>
+              ? rawManifest
+              : Map<String, dynamic>.from(rawManifest),
+        );
       }
     } on FormatException {
       _update(const OfflinePackStatus());
@@ -118,20 +123,31 @@ class OfflinePackService extends ChangeNotifier {
     }
     _manifest = manifest;
     _adoptBundle(bundle);
-    final present = manifest?.files
-        .where((file) => _store.contains(manifest!.cachePath(file)))
-        .toList();
+    int? presentCount;
+    int storedBytes;
+    if (manifest == null) {
+      storedBytes = await _store.bytesOnDisk();
+    } else {
+      final prefix = 'packs/${manifest.version}/';
+      var count = 0;
+      var bytes = 0;
+      for (final file in manifest.files) {
+        if (_store.contains('$prefix${file.path}')) {
+          count++;
+          bytes += file.sizeBytes;
+        }
+      }
+      presentCount = count;
+      storedBytes = bytes;
+    }
     final complete = meta['complete'] == true &&
-        (manifest == null || present!.length == manifest.files.length);
-    final storedBytes = manifest == null
-        ? await _store.bytesOnDisk()
-        : present!.fold<int>(0, (sum, file) => sum + file.sizeBytes);
+        (manifest == null || presentCount == manifest.files.length);
     _update(OfflinePackStatus(
       state: complete ? OfflinePackState.ready : OfflinePackState.incomplete,
       installedVersion: meta['version'] as String?,
       updateVersion: meta['updateVersion'] as String?,
       completedFiles:
-          present?.length ?? (meta['completedFiles'] as num?)?.toInt() ?? 0,
+          presentCount ?? (meta['completedFiles'] as num?)?.toInt() ?? 0,
       totalFiles:
           manifest?.files.length ?? (meta['totalFiles'] as num?)?.toInt() ?? 0,
       bytesOnDisk: storedBytes,
@@ -202,6 +218,8 @@ class OfflinePackService extends ChangeNotifier {
     _bundle = null;
     _buildings = null;
     _manifest = null;
+    _routingEngine = null;
+    _routingGraphRef = null;
     _update(const OfflinePackStatus());
   }
 
@@ -256,25 +274,27 @@ class OfflinePackService extends ChangeNotifier {
     final verified = <String>{};
     var savedBytes = 0;
     try {
+      final previousPrefix =
+          previousManifest == null ? null : 'packs/${previousManifest.version}/';
       for (final file in manifest.files) {
-        var matches = await _store.matches(
-            manifest.cachePath(file), file.sizeBytes, file.checksum);
-        final previousPath = previousManifest == null
-            ? file.path
-            : 'packs/${previousManifest.version}/${file.path}';
+        final cachePath = manifest.cachePath(file);
+        var matches =
+            await _store.matches(cachePath, file.sizeBytes, file.checksum);
+        final previousPath =
+            previousPrefix == null ? file.path : '$previousPrefix${file.path}';
         if (!matches &&
-            previousPath != manifest.cachePath(file) &&
+            previousPath != cachePath &&
             _store.contains(previousPath)) {
           final bytes = await _store.readBytes(previousPath);
           if (bytes != null &&
               bytes.length == file.sizeBytes &&
               sha256.convert(bytes).toString() == file.checksum) {
-            await _store.write(manifest.cachePath(file), bytes);
+            await _store.write(cachePath, bytes);
             matches = true;
           }
         }
-        if (!matches && _store.contains(manifest.cachePath(file))) {
-          await _store.deletePrefix(manifest.cachePath(file));
+        if (!matches && _store.contains(cachePath)) {
+          await _store.deletePrefix(cachePath);
         }
         if (matches) {
           verified.add(file.path);
@@ -438,10 +458,20 @@ class OfflinePackService extends ChangeNotifier {
   }
 
   void _adoptBundle(Map<String, dynamic> bundle) {
+    final rawBuildings = bundle['buildings'] as List<dynamic>?;
+    final buildings = rawBuildings == null || rawBuildings.isEmpty
+        ? const <CampusBuilding>[]
+        : List<CampusBuilding>.generate(
+            rawBuildings.length,
+            (i) => CampusBuilding.fromJson(
+              rawBuildings[i] as Map<String, dynamic>,
+            ),
+            growable: false,
+          );
     _bundle = bundle;
-    _buildings = (bundle['buildings'] as List<dynamic>? ?? [])
-        .map((row) => CampusBuilding.fromJson(row as Map<String, dynamic>))
-        .toList(growable: false);
+    _buildings = buildings;
+    _routingEngine = null;
+    _routingGraphRef = null;
   }
 
   Future<Map<String, dynamic>?> _readJson(String path) async {
@@ -495,8 +525,17 @@ class OfflinePackService extends ChangeNotifier {
       throw Exception(
           'Download the offline map to get directions without a connection.');
     }
-    final result =
-        OfflineRoutingEngine(Map<String, dynamic>.from(graph as Map)).routes({
+    var engine = _routingEngine;
+    if (engine == null || !identical(_routingGraphRef, graph)) {
+      engine = OfflineRoutingEngine(
+        graph is Map<String, dynamic>
+            ? graph
+            : Map<String, dynamic>.from(graph as Map),
+      );
+      _routingEngine = engine;
+      _routingGraphRef = graph;
+    }
+    final result = engine.routes({
       'mode': mode.name,
       'destinationBuildingId': destination.id,
       'origin': {
@@ -508,10 +547,19 @@ class OfflinePackService extends ChangeNotifier {
         'longitude': origin.coordinate.longitude,
       },
     });
-    return (result['routes'] as List)
-        .map((row) =>
-            WalkingRoute.fromJson(Map<String, dynamic>.from(row as Map)))
-        .toList();
+    final rawRoutes = result['routes'] as List;
+    return List<WalkingRoute>.generate(
+      rawRoutes.length,
+      (i) {
+        final row = rawRoutes[i];
+        return WalkingRoute.fromJson(
+          row is Map<String, dynamic>
+              ? row
+              : Map<String, dynamic>.from(row as Map),
+        );
+      },
+      growable: false,
+    );
   }
 
   /// A downloaded campus photo, or null when it is not cached.
@@ -521,12 +569,19 @@ class OfflinePackService extends ChangeNotifier {
 
   /// A downloaded map tile, or null when it is not cached.
   ImageProvider? tileImage(int z, int x, int y) =>
-      _store.imageFor(_cacheKey(OfflineTile(z, x, y).path));
+      _store.imageFor(_tileCacheKey(z, x, y));
 
   /// Raw bytes of a downloaded tile, or null when it is not cached.
   Future<Uint8List?> tileBytes(int z, int x, int y) {
-    final path = _cacheKey(OfflineTile(z, x, y).path);
+    final path = _tileCacheKey(z, x, y);
     return _store.contains(path) ? _store.readBytes(path) : Future.value(null);
+  }
+
+  String _tileCacheKey(int z, int x, int y) {
+    final version = _manifest?.version;
+    return version == null
+        ? 'tiles/$z/$x/$y.png'
+        : 'packs/$version/tiles/$z/$x/$y.png';
   }
 
   String _cacheKey(String path) =>

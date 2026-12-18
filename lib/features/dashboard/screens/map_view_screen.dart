@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_compass/flutter_compass.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter/material.dart';
@@ -114,12 +115,26 @@ class _MapViewScreenState extends State<MapViewScreen> {
   // Flutter the same widget skips rebuilding every marker and reprojecting
   // every polygon on each GPS fix, keystroke or zoom frame.
   int _buildingsVersion = 0;
+  Object? _filteredBuildingsKey;
+  List<CampusBuilding> _filteredBuildingsCache = const [];
+  int _filteredBuildingsVersion = 0;
+  Object? _mapBuildingsKey;
+  List<CampusBuilding> _mapBuildingsCache = const [];
+  int _mapBuildingsVersion = 0;
   Object? _polygonLayerKey;
   Widget? _polygonLayer;
+  final ValueNotifier<MapCamera?> _cameraNotifier = ValueNotifier(null);
   Object? _iconLayerKey;
   Widget? _iconLayer;
   Object? _labelLayerKey;
   Widget? _labelLayer;
+  Object? _iconChildCacheKey;
+  List<Widget> _iconChildCache = const [];
+  Object? _labelChildCacheKey;
+  List<Widget> _labelChildCache = const [];
+  Object? _projectedBuildingsKey;
+  Crs? _projectedBuildingsCrs;
+  List<Offset> _projectedBuildings = const [];
   String? _tileProviderVersion;
   TileProvider? _tileProvider;
   List<NavigationHistoryEntry> _recentHistory = [];
@@ -132,9 +147,11 @@ class _MapViewScreenState extends State<MapViewScreen> {
   RouteType _selectedRouteType = RouteType.comfortableShaded;
   TransportMode _selectedTransportMode = TransportMode.walking;
   String _selectedCategoryFilter = 'All';
-  LatLng? _currentUserLocation;
-  String? _locationStatus;
-  bool _isLocating = false;
+  // High-frequency location and navigation state live in ValueNotifiers so
+  // GPS fixes and camera ticks only update the tiny subtrees that display them.
+  final ValueNotifier<LatLng?> _currentUserLocation = ValueNotifier(null);
+  final ValueNotifier<String?> _locationStatus = ValueNotifier(null);
+  final ValueNotifier<bool> _isLocating = ValueNotifier(false);
   bool _hasSelectedOrigin = false;
   bool _isLoadingBuildings = true;
   String? _buildingsError;
@@ -147,7 +164,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
   // Where the navigation camera faces: the route ahead, not the phone.
   double? _cameraHeading;
   DateTime? _lastNavigationCameraUpdate;
-  bool _followNavigationCamera = true;
+  final ValueNotifier<bool> _followNavigationCamera = ValueNotifier(true);
   // Last GPS fix motion, used to move the camera smoothly between fixes.
   double _fixSpeed = 0;
   double? _fixCourse;
@@ -162,13 +179,13 @@ class _MapViewScreenState extends State<MapViewScreen> {
   int _previewStepIndex = 0;
   String? _historySessionId;
   Future<void> _historyWriteQueue = Future<void>.value();
-  NavigationProgress? _liveProgress;
+  final ValueNotifier<NavigationProgress?> _liveProgress = ValueNotifier(null);
   double _gpsAccuracy = double.infinity;
   DateTime? _lastPositionAt;
   DateTime? _lastRerouteAt;
   Timer? _gpsWatchdog;
-  bool _isRerouting = false;
-  String? _navigationStatus;
+  final ValueNotifier<bool> _isRerouting = ValueNotifier(false);
+  final ValueNotifier<String?> _navigationStatus = ValueNotifier(null);
   String? _routeError;
   int _navigationGeneration = 0;
   int _offRouteFixes = 0;
@@ -180,11 +197,11 @@ class _MapViewScreenState extends State<MapViewScreen> {
       _navigationState == NavigationUiState.arrived;
 
   List<NavigationOrigin> get _availableOrigins => [
-        if (_currentUserLocation != null)
+        if (_currentUserLocation.value != null)
           NavigationOrigin(
             id: 'current_location',
             label: 'My Current Location',
-            coordinate: _currentUserLocation!,
+            coordinate: _currentUserLocation.value!,
             type: NavigationOriginType.currentLocation,
           ),
         ...isuCampusBuildings
@@ -238,12 +255,20 @@ class _MapViewScreenState extends State<MapViewScreen> {
   /// the map.
   List<CampusBuilding> _withRouteDestination(List<CampusBuilding> buildings) {
     final destination = _selectedBuilding;
+    final highlightedId =
+        destination != null && _highlightsDestination(destination)
+            ? destination.id
+            : null;
+    final key = (_buildingsVersion, _filteredBuildingsVersion, highlightedId);
+    if (key == _mapBuildingsKey) return _mapBuildingsCache;
+    _mapBuildingsKey = key;
+    _mapBuildingsVersion++;
     if (destination == null ||
-        !_highlightsDestination(destination) ||
+        highlightedId == null ||
         buildings.any((building) => building.id == destination.id)) {
-      return buildings;
+      return _mapBuildingsCache = buildings;
     }
-    return [...buildings, destination];
+    return _mapBuildingsCache = [...buildings, destination];
   }
 
   bool get _showsTransportOriginMarker =>
@@ -432,6 +457,14 @@ class _MapViewScreenState extends State<MapViewScreen> {
     _navigationPosition.dispose();
     _navigationHeading.dispose();
     _deviceHeading.dispose();
+    _currentUserLocation.dispose();
+    _locationStatus.dispose();
+    _isLocating.dispose();
+    _liveProgress.dispose();
+    _navigationStatus.dispose();
+    _isRerouting.dispose();
+    _followNavigationCamera.dispose();
+    _cameraNotifier.dispose();
     _positionSubscription?.cancel();
     _gpsWatchdog?.cancel();
     _compassSubscription?.cancel();
@@ -442,18 +475,16 @@ class _MapViewScreenState extends State<MapViewScreen> {
   }
 
   Future<void> _initializeCurrentLocation() async {
-    if (_isLocating) return;
-    setState(() {
-      _isLocating = true;
-      _locationStatus = 'Getting your current location...';
-    });
+    if (_isLocating.value) return;
+    _isLocating.value = true;
+    _locationStatus.value = 'Getting your current location...';
 
     try {
       final locationEnabled = await Geolocator.isLocationServiceEnabled();
       if (!mounted) return;
       if (!locationEnabled) {
-        setState(() => _locationStatus =
-            'Turn on Location Services to use your position.');
+        _locationStatus.value =
+            'Turn on Location Services to use your position.';
         return;
       }
 
@@ -465,8 +496,8 @@ class _MapViewScreenState extends State<MapViewScreen> {
       }
       if (permission == LocationPermission.denied ||
           permission == LocationPermission.deniedForever) {
-        setState(() => _locationStatus =
-            'Location permission is needed to show your position.');
+        _locationStatus.value =
+            'Location permission is needed to show your position.';
         return;
       }
 
@@ -489,19 +520,18 @@ class _MapViewScreenState extends State<MapViewScreen> {
         _positionSubscription = null;
         // The last fix is no longer current, so it can't start directions.
         _lastPositionAt = null;
-        setState(() {
-          _locationStatus =
-              'Could not find your location. Check location services and app permissions.';
-          _navigationStatus = _locationStatus;
-        });
+        const message =
+            'Could not find your location. Check location services and app permissions.';
+        _locationStatus.value = message;
+        _navigationStatus.value = message;
       });
     } catch (_) {
       if (mounted) {
-        setState(() => _locationStatus =
-            'Current location is unavailable. You can choose another starting point.');
+        _locationStatus.value =
+            'Current location is unavailable. You can choose another starting point.';
       }
     } finally {
-      if (mounted) setState(() => _isLocating = false);
+      if (mounted) _isLocating.value = false;
     }
   }
 
@@ -534,50 +564,52 @@ class _MapViewScreenState extends State<MapViewScreen> {
     final next = LatLng(position.latitude, position.longitude);
     _gpsAccuracy = position.accuracy;
     _lastPositionAt = position.timestamp;
-    final previous = _currentUserLocation;
+    final previous = _currentUserLocation.value;
     final moving = position.speed.isFinite && position.speed > 0.5;
-    setState(() {
-      if (moving &&
-          position.heading.isFinite &&
-          position.heading >= 0 &&
-          position.heading < 360) {
-        _movementHeading = position.heading;
-      } else if (previous != null && const Distance()(previous, next) >= 3) {
-        _movementHeading =
-            navigationBearing(previous, next) ?? _movementHeading;
+    if (moving &&
+        position.heading.isFinite &&
+        position.heading >= 0 &&
+        position.heading < 360) {
+      _movementHeading = position.heading;
+    } else if (previous != null && const Distance()(previous, next) >= 3) {
+      _movementHeading = navigationBearing(previous, next) ?? _movementHeading;
+    }
+    _fixSpeed = moving ? position.speed : 0;
+    _fixCourse = moving ? _movementHeading : null;
+    _fixReceivedAt = _navigationNow;
+    final insideCampus = isuEchagueBounds.contains(next);
+    _navigationPosition.value = next;
+    _currentUserLocation.value = next;
+    _locationStatus.value = insideCampus
+        ? null
+        : 'You are outside the supported ISU Echague campus area.';
+    if (_selectedOrigin.type == NavigationOriginType.currentLocation) {
+      final hadSelectedOrigin = _hasSelectedOrigin;
+      _selectedOrigin = NavigationOrigin(
+        id: 'current_location',
+        label: 'My Current Location',
+        coordinate: next,
+        type: NavigationOriginType.currentLocation,
+      );
+      _hasSelectedOrigin = insideCampus;
+      if (_navigationState == NavigationUiState.chooseRoute &&
+          hadSelectedOrigin != _hasSelectedOrigin) {
+        setState(() {});
       }
-      _fixSpeed = moving ? position.speed : 0;
-      _fixCourse = moving ? _movementHeading : null;
-      _fixReceivedAt = _navigationNow;
-      _navigationPosition.value = next;
-      _currentUserLocation = LatLng(position.latitude, position.longitude);
-      _locationStatus = isuEchagueBounds.contains(_currentUserLocation!)
-          ? null
-          : 'You are outside the supported ISU Echague campus area.';
-      if (_selectedOrigin.type == NavigationOriginType.currentLocation) {
-        _selectedOrigin = NavigationOrigin(
-          id: 'current_location',
-          label: 'My Current Location',
-          coordinate: _currentUserLocation!,
-          type: NavigationOriginType.currentLocation,
-        );
-        _hasSelectedOrigin = isuEchagueBounds.contains(_currentUserLocation!);
-      } else if (!_hasSelectedOrigin &&
-          _navigationState == NavigationUiState.chooseRoute &&
-          isuEchagueBounds.contains(_currentUserLocation!)) {
-        // A fix that arrives before any starting point is chosen becomes
-        // the default. A starting point the user picked is never replaced.
-        _applyDefaultOrigin();
-      }
-    });
+    } else if (!_hasSelectedOrigin &&
+        _navigationState == NavigationUiState.chooseRoute &&
+        insideCampus) {
+      // A fix that arrives before any starting point is chosen becomes
+      // the default. A starting point the user picked is never replaced.
+      setState(_applyDefaultOrigin);
+    }
 
     // Only trusted fixes count as movement.
     _odometer.record(_navigationNow, _hasUsableFix ? _fixSpeed : 0);
     _startCompass();
     _refreshNavigationProgress(countFix: true);
 
-    if (_navigationState == NavigationUiState.navigating &&
-        isuEchagueBounds.contains(_currentUserLocation!)) {
+    if (_navigationState == NavigationUiState.navigating && insideCampus) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _updateNavigationCamera(force: true);
       });
@@ -638,7 +670,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
 
   /// Moves the marker and camera along the current course between GPS fixes.
   void _followTick() {
-    final fix = _currentUserLocation;
+    final fix = _currentUserLocation.value;
     final receivedAt = _fixReceivedAt;
     if (!mounted ||
         fix == null ||
@@ -657,7 +689,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
   /// Points the walking arrow where the phone faces and, while following,
   /// turns the map so the route ahead points up.
   void _updateNavigationCamera({bool force = false}) {
-    final location = _currentUserLocation;
+    final location = _currentUserLocation.value;
     if (!mounted ||
         location == null ||
         _navigationState != NavigationUiState.navigating) {
@@ -680,13 +712,13 @@ class _MapViewScreenState extends State<MapViewScreen> {
     _navigationHeading.value = facing == null
         ? _cameraHeading
         : smoothHeading(_navigationHeading.value, facing, factor: 0.35);
-    if (!_followNavigationCamera) return;
+    if (!_followNavigationCamera.value) return;
     _mapController.moveAndRotate(
         position, 18.5, cameraRotationForHeading(_cameraHeading!));
   }
 
   void _resumeNavigationFollowing() {
-    setState(() => _followNavigationCamera = true);
+    _followNavigationCamera.value = true;
     _startFollowing();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _updateNavigationCamera(force: true);
@@ -696,7 +728,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
   /// Starts new directions from the user's position when a fresh fix is
   /// known inside campus. Otherwise no starting point is chosen yet.
   void _applyDefaultOrigin() {
-    final location = _currentUserLocation;
+    final location = _currentUserLocation.value;
     final insideCampus =
         location != null && _hasFreshFix && isuEchagueBounds.contains(location);
     _selectedOrigin = insideCampus
@@ -717,17 +749,18 @@ class _MapViewScreenState extends State<MapViewScreen> {
   }
 
   Future<void> _useCurrentLocationAsOrigin() async {
-    if (_currentUserLocation == null ||
-        !isuEchagueBounds.contains(_currentUserLocation!)) {
+    if (_currentUserLocation.value == null ||
+        !isuEchagueBounds.contains(_currentUserLocation.value!)) {
       await _initializeCurrentLocation();
     }
     if (!mounted) return;
 
-    final location = _currentUserLocation;
+    final location = _currentUserLocation.value;
     if (location == null || !isuEchagueBounds.contains(location)) {
       return;
     }
 
+    _locationStatus.value = null;
     setState(() {
       _selectedOrigin = NavigationOrigin(
         id: 'current_location',
@@ -736,7 +769,6 @@ class _MapViewScreenState extends State<MapViewScreen> {
         type: NavigationOriginType.currentLocation,
       );
       _hasSelectedOrigin = true;
-      _locationStatus = null;
     });
   }
 
@@ -744,16 +776,16 @@ class _MapViewScreenState extends State<MapViewScreen> {
     _stopFollowing();
     _gpsWatchdog?.cancel();
     _navigationGeneration++;
+    _followNavigationCamera.value = true;
+    _liveProgress.value = null;
+    _navigationStatus.value = null;
+    _isRerouting.value = false;
     setState(() {
       _navigationState = NavigationUiState.idle;
       _walkingRoute = null;
       _selectedRoom = null;
       _historySessionId = null;
-      _followNavigationCamera = true;
-      _liveProgress = null;
-      _navigationStatus = null;
       _routeError = null;
-      _isRerouting = false;
       _lastRerouteAt = null;
       _rerouteTravelled = null;
       _offRouteFixes = 0;
@@ -799,9 +831,9 @@ class _MapViewScreenState extends State<MapViewScreen> {
         _walkingRoute == null) return;
     await _initializeCurrentLocation();
     if (!mounted || _navigationState != NavigationUiState.routeDetails) return;
-    if (_currentUserLocation == null ||
+    if (_currentUserLocation.value == null ||
         !_hasFreshFix ||
-        !isuEchagueBounds.contains(_currentUserLocation!)) {
+        !isuEchagueBounds.contains(_currentUserLocation.value!)) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
           content: Text(
               'A current GPS position inside campus is needed to start navigation.')));
@@ -809,11 +841,11 @@ class _MapViewScreenState extends State<MapViewScreen> {
     }
     FocusScope.of(context).unfocus();
     _recordHistory(NavigationHistoryStatus.navigationStarted);
+    _followNavigationCamera.value = true;
+    _liveProgress.value = null;
     setState(() {
       _navigationState = NavigationUiState.navigating;
-      _followNavigationCamera = true;
       _navigationGeneration++;
-      _liveProgress = null;
       _arrivalFixes = 0;
       _offRouteFixes = 0;
       _lastRerouteAt = null;
@@ -825,8 +857,8 @@ class _MapViewScreenState extends State<MapViewScreen> {
       if (!_hasFreshFix) {
         _arrivalFixes = 0;
         _offRouteFixes = 0;
-        setState(() =>
-            _navigationStatus = 'GPS signal lost. Waiting for your location…');
+        _navigationStatus.value =
+            'GPS signal lost. Waiting for your location…';
       }
     });
     await _reroute(force: true);
@@ -839,31 +871,30 @@ class _MapViewScreenState extends State<MapViewScreen> {
 
   void _refreshNavigationProgress({bool countFix = false}) {
     final route = _walkingRoute;
-    final location = _currentUserLocation;
+    final location = _currentUserLocation.value;
     if (_navigationState != NavigationUiState.navigating ||
         route == null ||
         location == null) return;
     if (!_hasFreshFix) {
-      setState(() =>
-          _navigationStatus = 'GPS signal lost. Waiting for your location…');
+      _navigationStatus.value = 'GPS signal lost. Waiting for your location…';
       _arrivalFixes = 0;
       _offRouteFixes = 0;
       return;
     }
     if (!_gpsAccuracy.isFinite || _gpsAccuracy > 25 || _gpsAccuracy < 0) {
-      setState(() => _navigationStatus =
-          'GPS accuracy is low. Waiting for a better position…');
+      _navigationStatus.value =
+          'GPS accuracy is low. Waiting for a better position…';
       _arrivalFixes = 0;
       _offRouteFixes = 0;
       return;
     }
     final progress =
         NavigationProgress.calculate(route, location, accuracy: _gpsAccuracy);
-    setState(() {
-      _liveProgress = progress;
-      if (!_isRerouting) _navigationStatus = _locationStatus ?? _routeError;
-    });
-    if (_isRerouting || !countFix) return;
+    _liveProgress.value = progress;
+    if (!_isRerouting.value) {
+      _navigationStatus.value = _locationStatus.value ?? _routeError;
+    }
+    if (_isRerouting.value || !countFix) return;
     _arrivalFixes = progress.arrived ? _arrivalFixes + 1 : 0;
     if (_arrivalFixes >= 2) {
       _gpsWatchdog?.cancel();
@@ -877,9 +908,9 @@ class _MapViewScreenState extends State<MapViewScreen> {
   }
 
   Future<void> _reroute({bool force = false}) async {
-    final location = _currentUserLocation;
+    final location = _currentUserLocation.value;
     final destination = _selectedBuilding;
-    if (_isRerouting ||
+    if (_isRerouting.value ||
         location == null ||
         destination == null ||
         _navigationState != NavigationUiState.navigating) return;
@@ -894,11 +925,9 @@ class _MapViewScreenState extends State<MapViewScreen> {
     final generation = _navigationGeneration;
     _lastRerouteAt = _navigationNow;
     _rerouteTravelled = _odometer.metersAt(_navigationNow);
-    setState(() {
-      _isRerouting = true;
-      _routeError = null;
-      _navigationStatus = 'Updating route from your current location…';
-    });
+    _routeError = null;
+    _isRerouting.value = true;
+    _navigationStatus.value = 'Updating route from your current location…';
     try {
       final routes = await CampusService.fetchRoutes(
           NavigationOrigin(
@@ -914,23 +943,20 @@ class _MapViewScreenState extends State<MapViewScreen> {
         throw Exception('No mapped route is available.');
       }
       if (!mounted || generation != _navigationGeneration) return;
+      _routeError = null;
+      _isRerouting.value = false;
+      _navigationStatus.value = null;
       setState(() {
         _walkingRoute = route;
-        _isRerouting = false;
-        _navigationStatus = null;
-        _routeError = null;
         _offRouteFixes = 0;
         _arrivalFixes = 0;
       });
       _refreshNavigationProgress();
     } catch (error) {
       if (!mounted || generation != _navigationGeneration) return;
-      setState(() {
-        _isRerouting = false;
-        _routeError =
-            ErrorMessages.present(error, 'Could not update your route.');
-        _navigationStatus = _routeError;
-      });
+      _routeError = ErrorMessages.present(error, 'Could not update your route.');
+      _isRerouting.value = false;
+      _navigationStatus.value = _routeError;
     }
   }
 
@@ -1137,10 +1163,20 @@ class _MapViewScreenState extends State<MapViewScreen> {
 
   List<CampusBuilding> _getFilteredBuildings() {
     final query = _searchController.text.trim();
+    final key = (
+      _buildingsVersion,
+      query,
+      _selectedCategoryFilter,
+      _remoteSearchQuery,
+      _remoteSearchResults,
+    );
+    if (key == _filteredBuildingsKey) return _filteredBuildingsCache;
+    _filteredBuildingsKey = key;
+    _filteredBuildingsVersion++;
     final ids = query.isEmpty
         ? <String>{}
         : _searchMatches(query).map((r) => r.building.id).toSet();
-    return isuCampusBuildings.where((b) {
+    return _filteredBuildingsCache = isuCampusBuildings.where((b) {
       if (query.isNotEmpty && !ids.contains(b.id)) return false;
       if (!_matchesCategoryFilter(b, _selectedCategoryFilter)) return false;
       return true;
@@ -1155,7 +1191,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
       final remote = await CampusService.searchLocations(
         trimmed,
         isuCampusBuildings,
-        origin: _currentUserLocation,
+        origin: _currentUserLocation.value,
       );
       if (!mounted || seq != _searchRequestSeq) return;
       if (_searchController.text.trim() != trimmed) return;
@@ -1201,7 +1237,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
           .toList();
     }
     return CampusSearch.search(isuCampusBuildings, trimmed,
-        origin: _currentUserLocation, category: _selectedCategoryFilter);
+        origin: _currentUserLocation.value, category: _selectedCategoryFilter);
   }
 
   List<SearchResultItem> _getSubmittedSearchResults([String? rawQuery]) =>
@@ -1780,6 +1816,21 @@ class _MapViewScreenState extends State<MapViewScreen> {
     );
   }
 
+  List<Offset> _projectedPointsFor(List<CampusBuilding> mapBuildings, Crs crs) {
+    final key = (_buildingsVersion, _mapBuildingsVersion);
+    if (key == _projectedBuildingsKey && _projectedBuildingsCrs == crs) {
+      return _projectedBuildings;
+    }
+    _projectedBuildingsKey = key;
+    _projectedBuildingsCrs = crs;
+    final projection = crs.projection;
+    return _projectedBuildings = List<Offset>.generate(
+      mapBuildings.length,
+      (i) => projection.project(mapBuildings[i].coordinate),
+      growable: false,
+    );
+  }
+
   /// Building outlines, with the route destination drawn last so it sits
   /// above its neighbours.
   Widget _buildingPolygonLayer(List<CampusBuilding> buildings) {
@@ -1787,13 +1838,16 @@ class _MapViewScreenState extends State<MapViewScreen> {
     final highlightedId = selected != null && _highlightsDestination(selected)
         ? selected.id
         : null;
-    final key = (_buildingsVersion, _idsOf(buildings), highlightedId);
+    final key = (_buildingsVersion, _mapBuildingsVersion, highlightedId);
     if (key == _polygonLayerKey) return _polygonLayer!;
     _polygonLayerKey = key;
     return _polygonLayer = PolygonLayer(
       // Outlines are a few points each; flutter_map 7 would otherwise
       // re-simplify every polygon on every frame of a pan or zoom.
       simplificationTolerance: 0,
+      polygonLabels: false,
+      drawInSingleWorld: true,
+      painterFillMethod: PolygonPainterFillMethod.evenOdd,
       polygons: [
         ...buildings
             .where((building) =>
@@ -1825,142 +1879,187 @@ class _MapViewScreenState extends State<MapViewScreen> {
     );
   }
 
-  /// Building icons. [fade] is the icon opacity for the current zoom; the
-  /// selected building always shows.
-  Widget _buildingIconLayer(List<CampusBuilding> mapBuildings, double fade) {
+  /// Building icons rendered in a Flow that repositions directly on camera
+  /// updates without rebuilding MarkerLayer/Positioned/Transform widgets.
+  /// Inner icon subtrees are cached across zoom fade steps.
+  Widget _buildingIconLayer(List<CampusBuilding> mapBuildings) {
     final activeCategory = _selectedCategoryFilter != 'All'
         ? _selectedCategoryFilter
         : _categoryFromSearchQuery(_searchController.text);
+    final selectedId = _selectedBuilding?.id;
+    final duration = AppMotion.duration(context, AppMotion.quick);
+    final sheetDuration = AppMotion.duration(context, AppMotion.sheet);
     final key = (
       _buildingsVersion,
-      _idsOf(mapBuildings),
-      _selectedBuilding?.id,
+      _mapBuildingsVersion,
+      selectedId,
       activeCategory,
-      fade,
+      duration,
+      sheetDuration,
     );
     if (key == _iconLayerKey) return _iconLayer!;
     _iconLayerKey = key;
-    return _iconLayer = MarkerLayer(
-      rotate: true,
-      markers: mapBuildings.map((building) {
-        final isSelected = _selectedBuilding?.id == building.id;
+
+    final innerKey = (
+      _buildingsVersion,
+      _mapBuildingsVersion,
+      selectedId,
+      activeCategory,
+      sheetDuration,
+    );
+    if (innerKey != _iconChildCacheKey) {
+      _iconChildCacheKey = innerKey;
+      _iconChildCache = mapBuildings.map((building) {
+        final isSelected = selectedId == building.id;
         final markerStyle = _markerStyleForCurrentFilter(building);
-        final opacity = isSelected ? 1.0 : fade;
-        return Marker(
-          key: ValueKey('building-marker-${building.id}'),
-          point: building.coordinate,
-          width: 38,
-          height: 38,
-          child: IgnorePointer(
-            ignoring: opacity == 0,
-            child: ExcludeSemantics(
-              excluding: opacity == 0,
-              child: AnimatedOpacity(
-                key: ValueKey('building-icon-${building.id}'),
-                opacity: opacity,
-                duration: AppMotion.duration(context, AppMotion.quick),
-                curve: Curves.easeOut,
-                child: Semantics(
-                  button: true,
-                  label: building.name,
-                  child: Tooltip(
-                    message: building.name,
-                    child: GestureDetector(
-                      onTap: () => _selectBuildingAndShowDetails(building),
-                      child: Center(
-                        child: AnimatedContainer(
-                          duration: AppMotion.duration(context, AppMotion.sheet),
-                          width: isSelected ? 32 : 28,
-                          height: isSelected ? 32 : 28,
-                          decoration: BoxDecoration(
-                            color: isSelected
-                                ? const Color(0xFFECC700)
-                                : markerStyle.color,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: Colors.white,
-                              width: isSelected ? 2.5 : 2,
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.24),
-                                blurRadius: isSelected ? 6 : 4,
-                                offset: const Offset(0, 2),
-                              ),
-                            ],
-                          ),
-                          child: Icon(
-                            markerStyle.icon,
-                            color: isSelected ? Colors.black87 : Colors.white,
-                            size: isSelected ? 18 : 16,
-                          ),
-                        ),
-                      ),
+        return Semantics(
+          button: true,
+          label: building.name,
+          child: Tooltip(
+            message: building.name,
+            child: GestureDetector(
+              onTap: () => _selectBuildingAndShowDetails(building),
+              child: Center(
+                child: AnimatedContainer(
+                  duration: sheetDuration,
+                  width: isSelected ? 32 : 28,
+                  height: isSelected ? 32 : 28,
+                  decoration: BoxDecoration(
+                    color: isSelected
+                        ? const Color(0xFFECC700)
+                        : markerStyle.color,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: Colors.white,
+                      width: isSelected ? 2.5 : 2,
                     ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.24),
+                        blurRadius: isSelected ? 6 : 4,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: Icon(
+                    markerStyle.icon,
+                    color: isSelected ? Colors.black87 : Colors.white,
+                    size: isSelected ? 18 : 16,
                   ),
                 ),
               ),
             ),
           ),
         );
-      }).toList(),
+      }).toList(growable: false);
+    }
+
+    final innerChildren = _iconChildCache;
+    List<Offset> projectedPoints(Crs crs) =>
+        _projectedPointsFor(mapBuildings, crs);
+    MapCamera fallbackCamera() => _mapController.camera;
+    return _iconLayer = Positioned.fill(
+      child: ValueListenableBuilder<double>(
+        valueListenable: _iconFade,
+        builder: (context, fade, _) => _ProjectedMarkersLayer(
+          cameraNotifier: _cameraNotifier,
+          fallbackCamera: fallbackCamera,
+          projectedPointsFor: projectedPoints,
+          itemSize: const Size(38, 38),
+          itemOffset: const Offset(-19, -19),
+          children: [
+            for (var i = 0; i < mapBuildings.length; i++)
+              IgnorePointer(
+                key: ValueKey('building-marker-${mapBuildings[i].id}'),
+                ignoring: fade == 0 && selectedId != mapBuildings[i].id,
+                child: ExcludeSemantics(
+                  excluding: fade == 0 && selectedId != mapBuildings[i].id,
+                  child: AnimatedOpacity(
+                    key: ValueKey('building-icon-${mapBuildings[i].id}'),
+                    opacity: selectedId == mapBuildings[i].id ? 1.0 : fade,
+                    duration: duration,
+                    curve: Curves.easeOut,
+                    child: innerChildren[i],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 
-  /// Building names, which fade in as the user zooms in. They never take
-  /// taps away from the icon markers underneath. Both turn around the
-  /// building's point, so the name stays below the icon on screen.
-  Widget _buildingLabelLayer(List<CampusBuilding> mapBuildings, double fade) {
-    final key = (_buildingsVersion, _idsOf(mapBuildings), fade);
+  /// Building names rendered in a custom layer directly below each icon. They
+  /// never take taps away from the icon markers underneath and stay upright
+  /// however the map is rotated.
+  Widget _buildingLabelLayer(List<CampusBuilding> mapBuildings) {
+    final duration = AppMotion.duration(context, AppMotion.quick);
+    final key = (_buildingsVersion, _mapBuildingsVersion, duration);
     if (key == _labelLayerKey) return _labelLayer!;
     _labelLayerKey = key;
-    return _labelLayer = MarkerLayer(
-      rotate: true,
-      markers: mapBuildings.map((building) {
-        return Marker(
-          point: building.coordinate,
-          width: 120,
-          height: 25,
-          alignment: Alignment.topCenter,
-          child: IgnorePointer(
-            child: ExcludeSemantics(
-              child: AnimatedOpacity(
-                key: ValueKey('building-label-${building.id}'),
-                opacity: fade,
-                duration: AppMotion.duration(context, AppMotion.quick),
-                curve: Curves.easeOut,
-                child: Transform.translate(
-                  // Keep the label below the entire icon, not
-                  // across its lower half at the map anchor.
-                  offset: const Offset(0, 40),
-                  child: Center(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.94),
-                        borderRadius: BorderRadius.circular(5),
-                      ),
-                      child: Text(
-                        building.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.montserrat(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w600,
-                          color: const Color(0xFF0B351E),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+
+    final innerKey = (_buildingsVersion, _mapBuildingsVersion);
+    if (innerKey != _labelChildCacheKey) {
+      _labelChildCacheKey = innerKey;
+      final textStyle = GoogleFonts.montserrat(
+        fontSize: 10,
+        fontWeight: FontWeight.w600,
+        color: const Color(0xFF0B351E),
+      );
+      final decoration = BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.94),
+        borderRadius: BorderRadius.circular(5),
+      );
+      _labelChildCache = mapBuildings.map((building) {
+        return Center(
+          child: Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 5,
+              vertical: 2,
+            ),
+            decoration: decoration,
+            child: Text(
+              building.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: textStyle,
             ),
           ),
         );
-      }).toList(),
+      }).toList(growable: false);
+    }
+
+    final innerChildren = _labelChildCache;
+    List<Offset> projectedPoints(Crs crs) =>
+        _projectedPointsFor(mapBuildings, crs);
+    MapCamera fallbackCamera() => _mapController.camera;
+    return _labelLayer = Positioned.fill(
+      child: IgnorePointer(
+        child: ExcludeSemantics(
+          child: ValueListenableBuilder<double>(
+            valueListenable: _labelFade,
+            builder: (context, fade, _) => _ProjectedMarkersLayer(
+              cameraNotifier: _cameraNotifier,
+              fallbackCamera: fallbackCamera,
+              projectedPointsFor: projectedPoints,
+              itemSize: const Size(120, 25),
+              // Matches Alignment.topCenter + Offset(0, 40) so the label sits
+              // directly below the entire icon regardless of map rotation.
+              itemOffset: const Offset(-60, 15),
+              children: [
+                for (var i = 0; i < mapBuildings.length; i++)
+                  AnimatedOpacity(
+                    key: ValueKey('building-label-${mapBuildings[i].id}'),
+                    opacity: fade,
+                    duration: duration,
+                    curve: Curves.easeOut,
+                    child: innerChildren[i],
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -1975,9 +2074,6 @@ class _MapViewScreenState extends State<MapViewScreen> {
     }
     return _tileProvider!;
   }
-
-  static String _idsOf(List<CampusBuilding> buildings) =>
-      buildings.map((building) => building.id).join(',');
 
   @override
   Widget build(BuildContext context) {
@@ -2015,14 +2111,17 @@ class _MapViewScreenState extends State<MapViewScreen> {
                     });
                   }
                 },
+                onMapEvent: (event) {
+                  _cameraNotifier.value = event.camera;
+                },
                 onPositionChanged: (camera, hasGesture) {
                   final zoom = camera.zoom;
                   _iconFade.value = _fadeStep(buildingIconOpacity(zoom));
                   _labelFade.value = _fadeStep(buildingLabelOpacity(zoom));
                   if (hasGesture &&
                       _navigationState == NavigationUiState.navigating &&
-                      _followNavigationCamera) {
-                    setState(() => _followNavigationCamera = false);
+                      _followNavigationCamera.value) {
+                    _followNavigationCamera.value = false;
                   }
                 },
               ),
@@ -2063,21 +2162,11 @@ class _MapViewScreenState extends State<MapViewScreen> {
 
                 // Building names fade first; icons fade at the farthest zoom.
                 // Icons and names stay upright however the map is rotated.
-                ValueListenableBuilder<double>(
-                  valueListenable: _iconFade,
-                  builder: (context, fade, _) =>
-                      _buildingIconLayer(mapBuildings, fade),
-                ),
+                _buildingIconLayer(mapBuildings),
 
                 // Labels appear progressively as the user zooms in. They never
-                // take taps away from the icon markers underneath. Both turn
-                // around the building's point, so the name stays below the
-                // icon on screen.
-                ValueListenableBuilder<double>(
-                  valueListenable: _labelFade,
-                  builder: (context, fade, _) =>
-                      _buildingLabelLayer(mapBuildings, fade),
-                ),
+                // take taps away from the icon markers underneath.
+                _buildingLabelLayer(mapBuildings),
 
                 if (_showsTransportOriginMarker)
                   ListenableBuilder(
@@ -2089,7 +2178,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
                           point:
                               _navigationState == NavigationUiState.navigating
                                   ? _navigationPosition.value ??
-                                      _currentUserLocation ??
+                                      _currentUserLocation.value ??
                                       _selectedOrigin.coordinate
                                   : _walkingRoute?.points.first ??
                                       _selectedOrigin.coordinate,
@@ -2189,23 +2278,26 @@ class _MapViewScreenState extends State<MapViewScreen> {
                     ],
                   ),
 
-                if (_currentUserLocation != null &&
-                    !(_showsTransportOriginMarker &&
-                        _selectedOrigin.type ==
-                            NavigationOriginType.currentLocation))
-                  MarkerLayer(
-                    markers: [
-                      Marker(
-                        point: _currentUserLocation!,
-                        width: 112,
-                        height: 112,
-                        child: ValueListenableBuilder<double?>(
-                          valueListenable: _deviceHeading,
-                          builder: (context, heading, _) =>
-                              LocationPuck(heading: heading),
-                        ),
+                if (!(_showsTransportOriginMarker &&
+                    _selectedOrigin.type ==
+                        NavigationOriginType.currentLocation))
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: _ProjectedMarkersLayer(
+                        cameraNotifier: _cameraNotifier,
+                        locationNotifier: _currentUserLocation,
+                        fallbackCamera: () => _mapController.camera,
+                        itemSize: const Size(112, 112),
+                        itemOffset: const Offset(-56, -56),
+                        children: [
+                          ValueListenableBuilder<double?>(
+                            valueListenable: _deviceHeading,
+                            builder: (context, heading, _) =>
+                                LocationPuck(heading: heading),
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
 
                 RichAttributionWidget(
@@ -2307,8 +2399,9 @@ class _MapViewScreenState extends State<MapViewScreen> {
                     foregroundColor: const Color(0xFF0F751B),
                     elevation: 4,
                     onPressed: () {
-                      if (_currentUserLocation != null) {
-                        _mapController.move(_currentUserLocation!, 18.0);
+                      final location = _currentUserLocation.value;
+                      if (location != null) {
+                        _mapController.move(location, 18.0);
                       } else {
                         _initializeCurrentLocation();
                         _mapController.move(isuCampusCenter, 16.8);
@@ -2596,42 +2689,49 @@ class _MapViewScreenState extends State<MapViewScreen> {
             _buildSmartSearchPanel(topPadding),
 
           // 3. Bottom Sheet Overlay State Machine
-          if (_locationStatus != null &&
-              _searchController.text.trim().isEmpty &&
+          if (_searchController.text.trim().isEmpty &&
               !_isNavigationActive &&
               _navigationState != NavigationUiState.chooseRoute)
             Positioned(
               top: topPadding + _mapHeaderHeight + 12,
               left: 16,
               right: 76,
-              child: Material(
-                color: Colors.white,
-                elevation: 3,
-                borderRadius: BorderRadius.circular(12),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 9,
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        _isLocating ? Icons.gps_fixed : Icons.location_off,
-                        size: 18,
-                        color: const Color(0xFF0F751B),
+              child: ListenableBuilder(
+                listenable: Listenable.merge([_locationStatus, _isLocating]),
+                builder: (context, _) {
+                  final status = _locationStatus.value;
+                  final locating = _isLocating.value;
+                  if (status == null) return const SizedBox.shrink();
+                  return Material(
+                    color: Colors.white,
+                    elevation: 3,
+                    borderRadius: BorderRadius.circular(12),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 9,
                       ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          _isLocating
-                              ? 'Getting your current location...'
-                              : _locationStatus!,
-                          style: GoogleFonts.montserrat(fontSize: 10.5),
-                        ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            locating ? Icons.gps_fixed : Icons.location_off,
+                            size: 18,
+                            color: const Color(0xFF0F751B),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              locating
+                                  ? 'Getting your current location...'
+                                  : status,
+                              style: GoogleFonts.montserrat(fontSize: 10.5),
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                ),
+                    ),
+                  );
+                },
               ),
             ),
 
@@ -2746,42 +2846,49 @@ class _MapViewScreenState extends State<MapViewScreen> {
               bottom: 0,
               left: 0,
               right: 0,
-              child: ChooseRouteSheet(
-                destination: _selectedBuilding!,
-                destinationRoom: _selectedRoom,
-                origin: _selectedOrigin,
-                hasSelectedOrigin: _hasSelectedOrigin,
-                origins: _availableOrigins,
-                isLocating: _isLocating,
-                locationStatus: _locationStatus,
-                isCurrentLocationInsideCampus: _currentUserLocation != null &&
-                    isuEchagueBounds.contains(_currentUserLocation!),
-                onUseCurrentLocation: _useCurrentLocationAsOrigin,
-                onOriginSelected: (origin) {
-                  setState(() {
-                    _selectedOrigin = origin;
-                    _hasSelectedOrigin = true;
-                    _walkingRoute = null;
-                  });
-                },
-                initialRouteType: _selectedRouteType,
-                initialTransportMode: _selectedTransportMode,
-                onTransportModeChanged: (mode) {
-                  setState(() => _selectedTransportMode = mode);
-                },
-                onBack: () {
-                  setState(() {
-                    _navigationState = NavigationUiState.buildingDetails;
-                  });
-                },
-                onCancel: _cancelDirections,
-                onViewRoute: (route, mode) {
-                  setState(() {
-                    _selectedRouteType = route.type;
-                    _walkingRoute = route;
-                    _selectedTransportMode = mode;
-                    _navigationState = NavigationUiState.routeDetails;
-                  });
+              child: ListenableBuilder(
+                listenable: Listenable.merge(
+                    [_currentUserLocation, _locationStatus, _isLocating]),
+                builder: (context, _) {
+                  final location = _currentUserLocation.value;
+                  return ChooseRouteSheet(
+                    destination: _selectedBuilding!,
+                    destinationRoom: _selectedRoom,
+                    origin: _selectedOrigin,
+                    hasSelectedOrigin: _hasSelectedOrigin,
+                    origins: _availableOrigins,
+                    isLocating: _isLocating.value,
+                    locationStatus: _locationStatus.value,
+                    isCurrentLocationInsideCampus:
+                        location != null && isuEchagueBounds.contains(location),
+                    onUseCurrentLocation: _useCurrentLocationAsOrigin,
+                    onOriginSelected: (origin) {
+                      setState(() {
+                        _selectedOrigin = origin;
+                        _hasSelectedOrigin = true;
+                        _walkingRoute = null;
+                      });
+                    },
+                    initialRouteType: _selectedRouteType,
+                    initialTransportMode: _selectedTransportMode,
+                    onTransportModeChanged: (mode) {
+                      setState(() => _selectedTransportMode = mode);
+                    },
+                    onBack: () {
+                      setState(() {
+                        _navigationState = NavigationUiState.buildingDetails;
+                      });
+                    },
+                    onCancel: _cancelDirections,
+                    onViewRoute: (route, mode) {
+                      setState(() {
+                        _selectedRouteType = route.type;
+                        _walkingRoute = route;
+                        _selectedTransportMode = mode;
+                        _navigationState = NavigationUiState.routeDetails;
+                      });
+                    },
+                  );
                 },
               ),
             ),
@@ -2839,24 +2946,35 @@ class _MapViewScreenState extends State<MapViewScreen> {
           if (_selectedBuilding != null &&
               _navigationState == NavigationUiState.navigating)
             Positioned.fill(
-              child: ActiveNavigationHud(
-                route: _walkingRoute!,
-                destination: _selectedBuilding!,
-                destinationRoom: _selectedRoom,
-                origin: _selectedOrigin,
-                selectedRouteType: _selectedRouteType,
-                selectedTransportMode: _selectedTransportMode,
-                onEndRoute: _confirmEndNavigation,
-                progress: _liveProgress,
-                navigationStatus: _navigationStatus,
-                onRecenter: _resumeNavigationFollowing,
-                isFollowing: _followNavigationCamera,
-                onRetryRoute: !_isRerouting && _navigationStatus != null
-                    ? () async {
-                        await _initializeCurrentLocation();
-                        if (mounted) await _reroute(force: true);
-                      }
-                    : null,
+              child: ListenableBuilder(
+                listenable: Listenable.merge([
+                  _liveProgress,
+                  _navigationStatus,
+                  _isRerouting,
+                  _followNavigationCamera,
+                ]),
+                builder: (context, _) {
+                  final status = _navigationStatus.value;
+                  return ActiveNavigationHud(
+                    route: _walkingRoute!,
+                    destination: _selectedBuilding!,
+                    destinationRoom: _selectedRoom,
+                    origin: _selectedOrigin,
+                    selectedRouteType: _selectedRouteType,
+                    selectedTransportMode: _selectedTransportMode,
+                    onEndRoute: _confirmEndNavigation,
+                    progress: _liveProgress.value,
+                    navigationStatus: status,
+                    onRecenter: _resumeNavigationFollowing,
+                    isFollowing: _followNavigationCamera.value,
+                    onRetryRoute: !_isRerouting.value && status != null
+                        ? () async {
+                            await _initializeCurrentLocation();
+                            if (mounted) await _reroute(force: true);
+                          }
+                        : null,
+                  );
+                },
               ),
             ),
 
@@ -2886,4 +3004,334 @@ class SmartSearchResult {
     this.matchedRooms = const [],
     this.isDirectMatch = false,
   });
+}
+
+class _MarkerParentData extends ContainerBoxParentData<RenderBox> {
+  bool visible = false;
+}
+
+/// Positions upright map markers directly in a single RenderBox driven by
+/// [cameraNotifier] (and optional [locationNotifier]), avoiding per-frame
+/// widget rebuilds and Flow's per-child RepaintBoundary compositing layers.
+class _ProjectedMarkersLayer extends MultiChildRenderObjectWidget {
+  const _ProjectedMarkersLayer({
+    required this.cameraNotifier,
+    required this.fallbackCamera,
+    required this.itemSize,
+    required this.itemOffset,
+    this.projectedPointsFor,
+    this.locationNotifier,
+    required super.children,
+  });
+
+  final ValueListenable<MapCamera?> cameraNotifier;
+  final MapCamera Function() fallbackCamera;
+  final Size itemSize;
+  final Offset itemOffset;
+  final List<Offset> Function(Crs crs)? projectedPointsFor;
+  final ValueListenable<LatLng?>? locationNotifier;
+
+  @override
+  _RenderProjectedMarkers createRenderObject(BuildContext context) =>
+      _RenderProjectedMarkers(
+        cameraNotifier: cameraNotifier,
+        fallbackCamera: fallbackCamera,
+        itemSize: itemSize,
+        itemOffset: itemOffset,
+        projectedPointsFor: projectedPointsFor,
+        locationNotifier: locationNotifier,
+      );
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderProjectedMarkers renderObject,
+  ) {
+    renderObject
+      ..cameraNotifier = cameraNotifier
+      ..fallbackCamera = fallbackCamera
+      ..itemSize = itemSize
+      ..itemOffset = itemOffset
+      ..projectedPointsFor = projectedPointsFor
+      ..locationNotifier = locationNotifier;
+  }
+}
+
+class _RenderProjectedMarkers extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _MarkerParentData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _MarkerParentData> {
+  _RenderProjectedMarkers({
+    required ValueListenable<MapCamera?> cameraNotifier,
+    required this.fallbackCamera,
+    required Size itemSize,
+    required Offset itemOffset,
+    required List<Offset> Function(Crs crs)? projectedPointsFor,
+    required ValueListenable<LatLng?>? locationNotifier,
+  })  : _cameraNotifier = cameraNotifier,
+        _itemSize = itemSize,
+        _itemOffset = itemOffset,
+        _projectedPointsFor = projectedPointsFor,
+        _locationNotifier = locationNotifier;
+
+  ValueListenable<MapCamera?> _cameraNotifier;
+  set cameraNotifier(ValueListenable<MapCamera?> value) {
+    if (_cameraNotifier == value) return;
+    if (attached) _cameraNotifier.removeListener(_onCameraOrLocationChanged);
+    _cameraNotifier = value;
+    if (attached) _cameraNotifier.addListener(_onCameraOrLocationChanged);
+    _positionsDirty = true;
+    markNeedsPaint();
+  }
+
+  MapCamera Function() fallbackCamera;
+
+  Size _itemSize;
+  set itemSize(Size value) {
+    if (_itemSize == value) return;
+    _itemSize = value;
+    _positionsDirty = true;
+    markNeedsLayout();
+  }
+
+  Offset _itemOffset;
+  set itemOffset(Offset value) {
+    if (_itemOffset == value) return;
+    _itemOffset = value;
+    _positionsDirty = true;
+    markNeedsPaint();
+  }
+
+  List<Offset> Function(Crs crs)? _projectedPointsFor;
+  set projectedPointsFor(List<Offset> Function(Crs crs)? value) {
+    if (_projectedPointsFor == value) return;
+    _projectedPointsFor = value;
+    _positionsDirty = true;
+    markNeedsPaint();
+  }
+
+  ValueListenable<LatLng?>? _locationNotifier;
+  set locationNotifier(ValueListenable<LatLng?>? value) {
+    if (_locationNotifier == value) return;
+    if (attached) _locationNotifier?.removeListener(_onCameraOrLocationChanged);
+    _locationNotifier = value;
+    if (attached) _locationNotifier?.addListener(_onCameraOrLocationChanged);
+    _positionsDirty = true;
+    markNeedsPaint();
+  }
+
+  // Cached camera/input snapshot so _updatePositions() runs at most once per
+  // camera, location, CRS, size, or marker-list change with zero relayout.
+  bool _positionsDirty = true;
+  double _lastZoom = double.nan;
+  double _lastLat = double.nan;
+  double _lastLng = double.nan;
+  double _lastRot = double.nan;
+  Size _lastNonRotatedSize = Size.zero;
+  Size _lastSize = Size.zero;
+  Crs? _lastCrs;
+  List<Offset>? _lastProjectedPoints;
+  LatLng? _lastLocation;
+  Offset _lastItemOffset = Offset.zero;
+  Size _lastItemSize = Size.zero;
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _cameraNotifier.addListener(_onCameraOrLocationChanged);
+    _locationNotifier?.addListener(_onCameraOrLocationChanged);
+  }
+
+  @override
+  void detach() {
+    _cameraNotifier.removeListener(_onCameraOrLocationChanged);
+    _locationNotifier?.removeListener(_onCameraOrLocationChanged);
+    super.detach();
+  }
+
+  void _onCameraOrLocationChanged() {
+    _positionsDirty = true;
+    markNeedsPaint();
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _MarkerParentData) {
+      child.parentData = _MarkerParentData();
+    }
+  }
+
+  @override
+  bool get sizedByParent => true;
+
+  @override
+  bool get isRepaintBoundary => _locationNotifier != null;
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => constraints.biggest;
+
+  @override
+  void performLayout() {
+    final childConstraints = BoxConstraints.tight(_itemSize);
+    var child = firstChild;
+    while (child != null) {
+      final parentData = child.parentData! as _MarkerParentData;
+      child.layout(childConstraints, parentUsesSize: false);
+      child = parentData.nextSibling;
+    }
+    _positionsDirty = true;
+  }
+
+  void _updatePositions() {
+    final camera = _cameraNotifier.value ?? fallbackCamera();
+    final zoom = camera.zoom;
+    final center = camera.center;
+    final lat = center.latitude;
+    final lng = center.longitude;
+    final rot = camera.rotationRad;
+    final nonRotatedSize = camera.nonRotatedSize;
+    final crs = camera.crs;
+    final curSize = size;
+    final width = curSize.width;
+    final height = curSize.height;
+    final locNotifier = _locationNotifier;
+    final location = locNotifier?.value;
+    final projectedPoints =
+        locNotifier == null ? _projectedPointsFor?.call(crs) : null;
+
+    if (!_positionsDirty &&
+        zoom == _lastZoom &&
+        lat == _lastLat &&
+        lng == _lastLng &&
+        rot == _lastRot &&
+        nonRotatedSize == _lastNonRotatedSize &&
+        curSize == _lastSize &&
+        crs == _lastCrs &&
+        identical(projectedPoints, _lastProjectedPoints) &&
+        location == _lastLocation &&
+        _itemOffset == _lastItemOffset &&
+        _itemSize == _lastItemSize) {
+      return;
+    }
+
+    _positionsDirty = false;
+    _lastZoom = zoom;
+    _lastLat = lat;
+    _lastLng = lng;
+    _lastRot = rot;
+    _lastNonRotatedSize = nonRotatedSize;
+    _lastSize = curSize;
+    _lastCrs = crs;
+    _lastProjectedPoints = projectedPoints;
+    _lastLocation = location;
+    _lastItemOffset = _itemOffset;
+    _lastItemSize = _itemSize;
+
+    final offsetX = _itemOffset.dx;
+    final offsetY = _itemOffset.dy;
+    final itemW = _itemSize.width;
+    final itemH = _itemSize.height;
+
+    if (locNotifier != null) {
+      final child = firstChild;
+      if (child == null) return;
+      final parentData = child.parentData! as _MarkerParentData;
+      if (location == null) {
+        parentData.visible = false;
+        return;
+      }
+      final screen = camera.latLngToScreenOffset(location);
+      final left = screen.dx + offsetX;
+      final top = screen.dy + offsetY;
+      if (parentData.offset.dx != left || parentData.offset.dy != top) {
+        parentData.offset = Offset(left, top);
+      }
+      parentData.visible = !(left + itemW < 0 ||
+          left > width ||
+          top + itemH < 0 ||
+          top > height);
+      return;
+    }
+
+    if (projectedPoints == null) {
+      var child = firstChild;
+      while (child != null) {
+        final parentData = child.parentData! as _MarkerParentData;
+        parentData.visible = false;
+        child = parentData.nextSibling;
+      }
+      return;
+    }
+
+    final zoomScale = crs.scale(zoom);
+    final mapCenter = camera.projectAtZoom(center, zoom);
+    final centerX = mapCenter.dx;
+    final centerY = mapCenter.dy;
+    final halfX = nonRotatedSize.width * 0.5;
+    final halfY = nonRotatedSize.height * 0.5;
+    final isUnrotated = rot == 0.0;
+    final cosR = isUnrotated ? 1.0 : math.cos(rot);
+    final sinR = isUnrotated ? 0.0 : math.sin(rot);
+    final len = projectedPoints.length;
+
+    var child = firstChild;
+    var i = 0;
+    while (child != null) {
+      final parentData = child.parentData! as _MarkerParentData;
+      if (i < len) {
+        final projected = projectedPoints[i];
+        final (px, py) = crs.transform(projected.dx, projected.dy, zoomScale);
+        final dx = px - centerX;
+        final dy = py - centerY;
+        final sx = isUnrotated ? dx + halfX : (dx * cosR - dy * sinR) + halfX;
+        final sy = isUnrotated ? dy + halfY : (dx * sinR + dy * cosR) + halfY;
+        final left = sx + offsetX;
+        final top = sy + offsetY;
+        if (parentData.offset.dx != left || parentData.offset.dy != top) {
+          parentData.offset = Offset(left, top);
+        }
+        parentData.visible = !(left + itemW < 0 ||
+            left > width ||
+            top + itemH < 0 ||
+            top > height);
+      } else {
+        parentData.visible = false;
+      }
+      child = parentData.nextSibling;
+      i++;
+    }
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    _updatePositions();
+    var child = firstChild;
+    while (child != null) {
+      final parentData = child.parentData! as _MarkerParentData;
+      if (parentData.visible) {
+        context.paintChild(child, parentData.offset + offset);
+      }
+      child = parentData.nextSibling;
+    }
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    _updatePositions();
+    var child = lastChild;
+    while (child != null) {
+      final parentData = child.parentData! as _MarkerParentData;
+      if (parentData.visible) {
+        final isHit = result.addWithPaintOffset(
+          offset: parentData.offset,
+          position: position,
+          hitTest: (result, transformed) =>
+              child!.hitTest(result, position: transformed),
+        );
+        if (isHit) return true;
+      }
+      child = parentData.previousSibling;
+    }
+    return false;
+  }
 }
