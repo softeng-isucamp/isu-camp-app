@@ -31,11 +31,11 @@ int tileX(double longitude, int zoom) {
 int tileY(double latitude, int zoom) {
   final count = 1 << zoom;
   final radians = latitude * math.pi / 180;
-  final y = ((1 -
-              math.log(math.tan(radians) + 1 / math.cos(radians)) / math.pi) /
-          2 *
-          count)
-      .floor();
+  final y =
+      ((1 - math.log(math.tan(radians) + 1 / math.cos(radians)) / math.pi) /
+              2 *
+              count)
+          .floor();
   return y.clamp(0, count - 1);
 }
 
