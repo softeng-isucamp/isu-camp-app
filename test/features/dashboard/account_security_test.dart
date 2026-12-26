@@ -271,7 +271,8 @@ void main() {
       final code = find.byKey(const ValueKey('otp_code_input'));
       await tester.enterText(code, '111111');
       await tester.pumpAndSettle();
-      expect(find.text('That code is incorrect. 4 attempts remaining.'), findsOneWidget);
+      expect(find.text('That code is incorrect. 4 attempts remaining.'),
+          findsOneWidget);
       expect(UserSession.currentEmail, 'karl@example.com');
 
       await tester.enterText(code, '123456');

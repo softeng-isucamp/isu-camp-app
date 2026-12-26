@@ -10,7 +10,9 @@ import 'package:isu_camp_app/features/auth/widgets/captcha_surface.dart';
 import 'package:isu_camp_app/features/auth/widgets/captcha_verification.dart';
 
 void main() {
-  testWidgets('login lockout uses remaining header time instead of fixed server text', (tester) async {
+  testWidgets(
+      'login lockout uses remaining header time instead of fixed server text',
+      (tester) async {
     await tester.binding.setSurfaceSize(const Size(800, 1200));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await http.runWithClient(() async {
@@ -19,7 +21,8 @@ void main() {
       await tester.enterText(find.byType(TextField).at(1), 'test-password');
       await tester.tap(find.byType(OutlinedButton));
       await tester.pumpAndSettle();
-      tester.widget<CaptchaSurface>(find.byType(CaptchaSurface))
+      tester
+          .widget<CaptchaSurface>(find.byType(CaptchaSurface))
           .onMessage('{"type":"verified","token":"fixture-token"}');
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(ElevatedButton, 'Log in'));
@@ -27,10 +30,17 @@ void main() {
       expect(find.textContaining('Try again in 01:'), findsWidgets);
       expect(find.textContaining('5 minutes'), findsNothing);
       await tester.pumpWidget(const SizedBox());
-    }, () => MockClient((request) async => request.url.path == '/auth/login'
-        ? http.Response('{"detail":"Too many failed login attempts. Please try again in 5 minutes."}', 429,
-            headers: {'retry-after':'75', 'x-login-attempts':'6','x-login-attempts-remaining':'0'})
-        : http.Response('{"provider":"recaptcha-v2"}', 200)));
+    },
+        () => MockClient((request) async => request.url.path == '/auth/login'
+            ? http.Response(
+                '{"detail":"Too many failed login attempts. Please try again in 5 minutes."}',
+                429,
+                headers: {
+                    'retry-after': '75',
+                    'x-login-attempts': '6',
+                    'x-login-attempts-remaining': '0'
+                  })
+            : http.Response('{"provider":"recaptcha-v2"}', 200)));
   });
 
   testWidgets('verified popup closes and login sends its token exactly once',
@@ -85,7 +95,8 @@ void main() {
       ));
       await tester.tap(find.byType(OutlinedButton));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Human verification is unavailable.'), findsOneWidget);
+      expect(find.textContaining('Human verification is unavailable.'),
+          findsOneWidget);
       expect(find.textContaining('check your connection'), findsNothing);
       expect(token, isNull);
       expect(find.byType(Dialog), findsNothing);

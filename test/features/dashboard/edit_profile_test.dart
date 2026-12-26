@@ -51,15 +51,20 @@ void main() {
               expect(request.headers['Authorization'], 'Bearer signed-session');
               if (request.method == 'GET')
                 return http.Response(
-                    '{"username":"Karl","email":"karl@example.com","user_type":"Student"}', 200);
+                    '{"username":"Karl","email":"karl@example.com","user_type":"Student"}',
+                    200);
               updates++;
               final data = jsonDecode(request.body);
-              expect(data, {'username': updates == 1 ? 'TakenName' : 'Karl_New', 'user_type': 'Student'});
+              expect(data, {
+                'username': updates == 1 ? 'TakenName' : 'Karl_New',
+                'user_type': 'Student'
+              });
               if (updates == 1)
                 return http.Response(
                     '{"detail":"Username is already taken."}', 409);
               return http.Response(
-                  '{"username":"Karl_New","email":"karl@example.com","user_type":"Student"}', 200);
+                  '{"username":"Karl_New","email":"karl@example.com","user_type":"Student"}',
+                  200);
             }));
   });
 
@@ -95,10 +100,12 @@ void main() {
         () => MockClient((request) async {
               if (request.method == 'GET')
                 return http.Response(
-                    '{"username":"Karl","email":"karl@example.com","user_type":"Visitor"}', 200);
+                    '{"username":"Karl","email":"karl@example.com","user_type":"Visitor"}',
+                    200);
               sent = jsonDecode(request.body) as Map<String, dynamic>;
               return http.Response(
-                  '{"username":"Karl","email":"karl@example.com","user_type":"Student"}', 200);
+                  '{"username":"Karl","email":"karl@example.com","user_type":"Student"}',
+                  200);
             }));
   });
 
@@ -126,10 +133,12 @@ void main() {
         () => MockClient((request) async {
               if (request.method == 'GET')
                 return http.Response(
-                    '{"username":"Karl","email":"karl@example.com","user_type":null}', 200);
+                    '{"username":"Karl","email":"karl@example.com","user_type":null}',
+                    200);
               sent = jsonDecode(request.body) as Map<String, dynamic>;
               return http.Response(
-                  '{"username":"Karl","email":"karl@example.com","user_type":null}', 200);
+                  '{"username":"Karl","email":"karl@example.com","user_type":null}',
+                  200);
             }));
   });
 }
