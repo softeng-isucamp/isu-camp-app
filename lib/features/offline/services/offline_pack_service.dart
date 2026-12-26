@@ -280,8 +280,9 @@ class OfflinePackService extends ChangeNotifier {
     final verified = <String>{};
     var savedBytes = 0;
     try {
-      final previousPrefix =
-          previousManifest == null ? null : 'packs/${previousManifest.version}/';
+      final previousPrefix = previousManifest == null
+          ? null
+          : 'packs/${previousManifest.version}/';
       for (final file in manifest.files) {
         final cachePath = manifest.cachePath(file);
         var matches =

@@ -878,8 +878,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
       if (!_hasFreshFix) {
         _arrivalFixes = 0;
         _offRouteFixes = 0;
-        _navigationStatus.value =
-            'GPS signal lost. Waiting for your location…';
+        _navigationStatus.value = 'GPS signal lost. Waiting for your location…';
       }
     });
     await _reroute(force: true);
@@ -975,7 +974,8 @@ class _MapViewScreenState extends State<MapViewScreen> {
       _refreshNavigationProgress();
     } catch (error) {
       if (!mounted || generation != _navigationGeneration) return;
-      _routeError = ErrorMessages.present(error, 'Could not update your route.');
+      _routeError =
+          ErrorMessages.present(error, 'Could not update your route.');
       _isRerouting.value = false;
       _navigationStatus.value = _routeError;
     }
@@ -3382,7 +3382,8 @@ class _RenderProjectedMarkers extends RenderBox
     final rot = _rotateWithMap ? _lastRot : 0.0;
     if (rot != 0.0 && rot.isFinite) {
       final childTransform = _childRotationTransform(parentData.offset, rot)
-        ..translateByDouble(parentData.offset.dx, parentData.offset.dy, 0.0, 1.0);
+        ..translateByDouble(
+            parentData.offset.dx, parentData.offset.dy, 0.0, 1.0);
       transform.multiply(childTransform);
     } else {
       transform.translateByDouble(

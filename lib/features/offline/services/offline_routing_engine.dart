@@ -775,7 +775,8 @@ class OfflineRoutingEngine {
   /// [graph] is the `graph` object of a downloaded offline bundle.
   OfflineRoutingEngine(Map<String, dynamic> graph)
       : _base = _BaseGraph.fromJson(graph) {
-    final capacity = _base.nodeCount + 1; // +1 reserved for __current_location__
+    final capacity =
+        _base.nodeCount + 1; // +1 reserved for __current_location__
     _dist = Float64List(capacity);
     _seen = Int32List(capacity);
     _prevNode = Int32List(capacity);
@@ -873,8 +874,7 @@ class OfflineRoutingEngine {
       throw const OfflineRoutingException('Unsupported transport mode.');
     }
     final label = _modeLabels[mode]!;
-    final compiled =
-        _modeCache[mode] ??= _base.compileMode(mode, speed);
+    final compiled = _modeCache[mode] ??= _base.compileMode(mode, speed);
 
     final destinationId = request['destinationBuildingId'].toString();
     final targets = _base.buildingEntrances[destinationId];

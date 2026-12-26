@@ -19,22 +19,21 @@ enum RouteType {
   comfortableShaded,
 }
 
-List<LatLng> _parseLatLngList(List<dynamic>? raw) =>
-    raw == null || raw.isEmpty
-        ? const <LatLng>[]
-        : List<LatLng>.unmodifiable(
-            List<LatLng>.generate(
-              raw.length,
-              (i) {
-                final point = raw[i] as List;
-                return LatLng(
-                  (point[0] as num).toDouble(),
-                  (point[1] as num).toDouble(),
-                );
-              },
-              growable: false,
-            ),
-          );
+List<LatLng> _parseLatLngList(List<dynamic>? raw) => raw == null || raw.isEmpty
+    ? const <LatLng>[]
+    : List<LatLng>.unmodifiable(
+        List<LatLng>.generate(
+          raw.length,
+          (i) {
+            final point = raw[i] as List;
+            return LatLng(
+              (point[0] as num).toDouble(),
+              (point[1] as num).toDouble(),
+            );
+          },
+          growable: false,
+        ),
+      );
 
 class WalkingRouteStep {
   final String instruction;
@@ -206,9 +205,8 @@ class CampusRoom {
     final rawKeywords = json['keywords'];
     final rawCode = json['code'];
     return CampusRoom(
-      keywords: rawKeywords is String
-          ? rawKeywords
-          : (rawKeywords ?? '').toString(),
+      keywords:
+          rawKeywords is String ? rawKeywords : (rawKeywords ?? '').toString(),
       code: rawCode is String ? rawCode : (rawCode ?? '').toString(),
       coordinate: rawLat is num && rawLng is num
           ? LatLng(rawLat.toDouble(), rawLng.toDouble())

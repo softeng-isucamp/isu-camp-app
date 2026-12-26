@@ -83,7 +83,8 @@ class _AliasEntry {
   final List<String> tokens;
   final Set<String> buildingIds;
   final int firstOrder;
-  const _AliasEntry(this.phrase, this.tokens, this.buildingIds, this.firstOrder);
+  const _AliasEntry(
+      this.phrase, this.tokens, this.buildingIds, this.firstOrder);
 }
 
 class _IndexedEntry {
@@ -633,7 +634,8 @@ class CampusSearch {
 
   static _CampusSearchIndex _buildIndex(List<CampusBuilding> buildings) {
     final len = buildings.length;
-    final buildingsSnapshot = List<CampusBuilding>.of(buildings, growable: false);
+    final buildingsSnapshot =
+        List<CampusBuilding>.of(buildings, growable: false);
     final roomsRefSnapshot = List<List<CampusRoom>>.generate(
         len, (i) => buildings[i].rooms,
         growable: false);

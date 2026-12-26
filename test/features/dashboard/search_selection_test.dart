@@ -147,8 +147,8 @@ void main() {
             }));
   });
 
-  testWidgets(
-      'local search re-ranks results when a GPS fix arrives', (tester) async {
+  testWidgets('local search re-ranks results when a GPS fix arrives',
+      (tester) async {
     final previousGps = GeolocatorPlatform.instance;
     final gps = TestGps();
     GeolocatorPlatform.instance = gps;

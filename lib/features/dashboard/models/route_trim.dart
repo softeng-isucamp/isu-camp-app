@@ -64,8 +64,8 @@ class RouteTrim {
     return metrics.ahead(points, _walkedMeters);
   }
 
-  void _advance(RoutePolylineMetrics metrics, LatLng position,
-      double travelled) {
+  void _advance(
+      RoutePolylineMetrics metrics, LatLng position, double travelled) {
     final moved = math.max(0.0, travelled - _placedTravelled);
     final projection = metrics.locate(position,
         fromMeters: _walkedMeters - routeTrimAllowanceMeters,

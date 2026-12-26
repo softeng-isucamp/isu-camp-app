@@ -140,7 +140,8 @@ class RoutePolylineMetrics {
     final posLat = position.latitude;
     final posLon = position.longitude;
     if (!_isLocal(posLat, posLon)) {
-      return _locateGeodesic(position, fromMeters: fromMeters, toMeters: toMeters);
+      return _locateGeodesic(position,
+          fromMeters: fromMeters, toMeters: toMeters);
     }
     final latS = latScale;
     final lonS = lonScale;
@@ -323,7 +324,8 @@ _CachedRouteData _cachedRouteFor(WalkingRoute route) {
         : metrics.locate(nextCoord).alongMeters;
   }
 
-  final built = _CachedRouteData(points.length, steps.length, metrics, stepEnds);
+  final built =
+      _CachedRouteData(points.length, steps.length, metrics, stepEnds);
   _routeCache[route] = built;
   return built;
 }
@@ -341,8 +343,7 @@ class RouteProjection {
       {double fromMeters = 0, double toMeters = double.infinity}) {
     final metrics = RoutePolylineMetrics.of(points);
     if (metrics == null) return const RouteProjection(0, double.infinity, 0);
-    return metrics.locate(position,
-        fromMeters: fromMeters, toMeters: toMeters);
+    return metrics.locate(position, fromMeters: fromMeters, toMeters: toMeters);
   }
 }
 
