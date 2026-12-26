@@ -3,10 +3,13 @@ import 'dart:io';
 import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:isu_camp_app/features/dashboard/screens/map_view_screen.dart';
 import 'package:isu_camp_app/features/dashboard/widgets/navigation_sheets.dart';
+
+import 'live_navigation_test.dart' show TestGps;
 
 void main() {
   for (final indoor in [true, false]) {
@@ -138,6 +141,79 @@ void main() {
                       ]
                     }),
                     200);
+              }
+              return http.Response.bytes(bytes, 200,
+                  headers: {'content-type': 'image/png'});
+            }));
+  });
+
+  testWidgets('local search re-ranks results when a GPS fix arrives',
+      (tester) async {
+    final previousGps = GeolocatorPlatform.instance;
+    final gps = TestGps();
+    GeolocatorPlatform.instance = gps;
+    final bytes = File('assets/images/logo_isu.webp').readAsBytesSync();
+    await tester.binding.setSurfaceSize(const Size(1200, 1000));
+    addTearDown(() async {
+      GeolocatorPlatform.instance = previousGps;
+      await gps.fixes.close();
+      await tester.binding.setSurfaceSize(null);
+    });
+
+    await http.runWithClient(() async {
+      await tester.pumpWidget(const MaterialApp(home: MapViewScreen()));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.enterText(find.byType(TextField), 'library');
+      await tester.pump(const Duration(milliseconds: 400));
+
+      // Before GPS fix, South Library appears first in building order.
+      var southY =
+          tester.getTopLeft(find.widgetWithText(ListTile, 'South Library')).dy;
+      var northY =
+          tester.getTopLeft(find.widgetWithText(ListTile, 'North Library')).dy;
+      expect(southY, lessThan(northY));
+
+      // Send a GPS fix right next to North Library -> must re-rank North first.
+      gps.move(16.7230, 121.6900, speed: 0);
+      await tester.pump(const Duration(milliseconds: 100));
+
+      southY =
+          tester.getTopLeft(find.widgetWithText(ListTile, 'South Library')).dy;
+      northY =
+          tester.getTopLeft(find.widgetWithText(ListTile, 'North Library')).dy;
+      expect(northY, lessThan(southY));
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+        () => MockClient((request) async {
+              if (request.url.path == '/campus/buildings') {
+                return http.Response(
+                    jsonEncode({
+                      'buildings': [
+                        {
+                          'id': '10',
+                          'name': 'South Library',
+                          'category': 'Campus services',
+                          'description': 'Campus library south',
+                          'latitude': 16.7180,
+                          'longitude': 121.6900,
+                          'rooms': [],
+                        },
+                        {
+                          'id': '11',
+                          'name': 'North Library',
+                          'category': 'Campus services',
+                          'description': 'Campus library north',
+                          'latitude': 16.7230,
+                          'longitude': 121.6900,
+                          'rooms': [],
+                        },
+                      ]
+                    }),
+                    200);
+              }
+              if (request.url.path == '/campus/search') {
+                return http.Response('{}', 503);
               }
               return http.Response.bytes(bytes, 200,
                   headers: {'content-type': 'image/png'});

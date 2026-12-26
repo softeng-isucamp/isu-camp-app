@@ -34,11 +34,22 @@ class RouteTrim {
   /// The user was at the start of the route when the odometer read
   /// [startTravelled], such as when it was requested from their position.
   RouteTrim(this.points, double startTravelled)
-      : _placedTravelled = startTravelled;
+      : _placedTravelled = startTravelled,
+        _metrics = RoutePolylineMetrics.of(points);
 
   final List<LatLng> points;
+  RoutePolylineMetrics? _metrics;
   double _walkedMeters = 0;
   double _placedTravelled;
+
+  RoutePolylineMetrics? _currentMetrics() {
+    if (points.isEmpty) return null;
+    final current = _metrics;
+    if (current != null && current.pointCount == points.length) return current;
+    final refreshed = RoutePolylineMetrics.of(points);
+    _metrics = refreshed;
+    return refreshed;
+  }
 
   /// The route from [position], snapped onto it, to the destination, with the
   /// odometer at [travelled]. Without [advance] (for an untrusted fix), the
@@ -46,30 +57,17 @@ class RouteTrim {
   List<LatLng> ahead(LatLng position,
       {required double travelled, bool advance = true}) {
     if (points.isEmpty) return const [];
-    if (advance) _advance(position, travelled);
+    final metrics = _currentMetrics();
+    if (metrics == null) return const [];
+    if (advance) _advance(metrics, position, travelled);
     if (_walkedMeters <= 0) return points;
-    const distance = Distance();
-    var covered = 0.0;
-    for (var i = 1; i < points.length; i++) {
-      final a = points[i - 1];
-      final b = points[i];
-      final length = distance(a, b);
-      if (covered + length > _walkedMeters) {
-        final t = length == 0 ? 0.0 : (_walkedMeters - covered) / length;
-        return [
-          LatLng(a.latitude + (b.latitude - a.latitude) * t,
-              a.longitude + (b.longitude - a.longitude) * t),
-          ...points.sublist(i),
-        ];
-      }
-      covered += length;
-    }
-    return [points.last];
+    return metrics.ahead(points, _walkedMeters);
   }
 
-  void _advance(LatLng position, double travelled) {
+  void _advance(
+      RoutePolylineMetrics metrics, LatLng position, double travelled) {
     final moved = math.max(0.0, travelled - _placedTravelled);
-    final projection = RouteProjection.locate(points, position,
+    final projection = metrics.locate(position,
         fromMeters: _walkedMeters - routeTrimAllowanceMeters,
         toMeters: _walkedMeters +
             routeTrimAllowanceMeters +

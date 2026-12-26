@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:isu_camp_app/features/dashboard/models/campus_models.dart';
@@ -138,5 +139,38 @@ void main() {
     expect(copy.keywords, 'building keyword');
     expect(copy.rooms.single.keywords, 'special service');
     expect(copy.rooms.single.coordinate, const LatLng(16.72, 121.69));
+  });
+
+  test('Restroom filter matches word-boundary CR labels but not substrings',
+      () {
+    CampusBuilding buildingWithRoom(String title) => CampusBuilding(
+          id: title,
+          name: 'Annex',
+          acronym: 'ANX',
+          category: 'Academic',
+          description: '',
+          coordinate: const LatLng(16.72, 121.69),
+          rooms: [
+            CampusRoom(
+              id: 'r-$title',
+              title: title,
+              category: RoomCategory.room,
+              floor: '1st Floor',
+              icon: Icons.meeting_room_outlined,
+            ),
+          ],
+        );
+
+    expect(CampusSearch.matchesCategory(buildingWithRoom('CR'), 'Restroom'),
+        isTrue);
+    expect(
+        CampusSearch.matchesCategory(buildingWithRoom('Male CR'), 'Restroom'),
+        isTrue);
+    expect(CampusSearch.matchesCategory(buildingWithRoom('CR 1'), 'Restroom'),
+        isTrue);
+    expect(
+        CampusSearch.matchesCategory(
+            buildingWithRoom('Credit Office'), 'Restroom'),
+        isFalse);
   });
 }

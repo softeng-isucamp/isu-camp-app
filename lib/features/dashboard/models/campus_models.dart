@@ -19,6 +19,22 @@ enum RouteType {
   comfortableShaded,
 }
 
+List<LatLng> _parseLatLngList(List<dynamic>? raw) => raw == null || raw.isEmpty
+    ? const <LatLng>[]
+    : List<LatLng>.unmodifiable(
+        List<LatLng>.generate(
+          raw.length,
+          (i) {
+            final point = raw[i] as List;
+            return LatLng(
+              (point[0] as num).toDouble(),
+              (point[1] as num).toDouble(),
+            );
+          },
+          growable: false,
+        ),
+      );
+
 class WalkingRouteStep {
   final String instruction;
   final double distanceMeters;
@@ -59,22 +75,46 @@ class WalkingRoute {
   final String startNodeName;
   final List<WalkingRouteStep> steps;
 
+  static final Map<String, TransportMode> _transportModeByName =
+      TransportMode.values.asNameMap();
+
+  static final Map<String, RouteType> _routeTypeByName =
+      RouteType.values.asNameMap();
+
+  static TransportMode _parseTransportMode(String name) =>
+      _transportModeByName[name] ??
+      (throw ArgumentError.value(name, 'name', 'No enum value with that name'));
+
+  static RouteType _parseRouteType(String name) =>
+      _routeTypeByName[name] ??
+      (throw ArgumentError.value(name, 'name', 'No enum value with that name'));
+
+  static List<WalkingRouteStep> _parseSteps(List<dynamic>? rawSteps) =>
+      rawSteps == null || rawSteps.isEmpty
+          ? const <WalkingRouteStep>[]
+          : List<WalkingRouteStep>.unmodifiable(
+              List<WalkingRouteStep>.generate(
+                rawSteps.length,
+                (i) {
+                  final step = rawSteps[i];
+                  return WalkingRouteStep.fromJson(
+                    step is Map<String, dynamic>
+                        ? step
+                        : Map<String, dynamic>.from(step as Map),
+                  );
+                },
+                growable: false,
+              ),
+            );
+
   WalkingRoute.fromJson(Map<String, dynamic> json)
-      : mode =
-            TransportMode.values.byName(json['mode'] as String? ?? 'walking'),
-        type = RouteType.values.byName(json['type'] as String),
+      : mode = _parseTransportMode(json['mode'] as String? ?? 'walking'),
+        type = _parseRouteType(json['type'] as String),
         distanceMeters = (json['distanceMeters'] as num).toDouble(),
         estimatedMinutes = (json['estimatedMinutes'] as num).toDouble(),
         startNodeName = json['startNodeName'] as String,
-        points = (json['pathPoints'] as List)
-            .map((p) =>
-                LatLng((p[0] as num).toDouble(), (p[1] as num).toDouble()))
-            .toList(),
-        steps = ((json['steps'] as List?) ?? const [])
-            .map((step) => WalkingRouteStep.fromJson(
-                  Map<String, dynamic>.from(step as Map),
-                ))
-            .toList();
+        points = _parseLatLngList(json['pathPoints'] as List),
+        steps = _parseSteps(json['steps'] as List?);
 
   List<String> get instructions =>
       steps.map((step) => step.instruction).toList(growable: false);
@@ -156,24 +196,30 @@ class CampusRoom {
         'description': description,
       };
 
-  factory CampusRoom.fromJson(Map<String, dynamic> json) => CampusRoom(
-        keywords: (json['keywords'] ?? '').toString(),
-        code: (json['code'] ?? '').toString(),
-        coordinate: json['latitude'] is num && json['longitude'] is num
-            ? LatLng((json['latitude'] as num).toDouble(),
-                (json['longitude'] as num).toDouble())
-            : null,
-        id: json['id'] ?? '',
-        title: json['title'] ?? '',
-        category: RoomCategory.values.firstWhere(
-          (e) => e.name == json['category'],
-          orElse: () => RoomCategory.classroom,
-        ),
-        floor: json['floor'] ?? '1st Floor',
-        icon: Icons.meeting_room_outlined,
-        imageUrl: json['imageUrl'],
-        description: json['description'] ?? '',
-      );
+  static final Map<String, RoomCategory> _categoryByName =
+      RoomCategory.values.asNameMap();
+
+  factory CampusRoom.fromJson(Map<String, dynamic> json) {
+    final rawLat = json['latitude'];
+    final rawLng = json['longitude'];
+    final rawKeywords = json['keywords'];
+    final rawCode = json['code'];
+    return CampusRoom(
+      keywords:
+          rawKeywords is String ? rawKeywords : (rawKeywords ?? '').toString(),
+      code: rawCode is String ? rawCode : (rawCode ?? '').toString(),
+      coordinate: rawLat is num && rawLng is num
+          ? LatLng(rawLat.toDouble(), rawLng.toDouble())
+          : null,
+      id: json['id'] ?? '',
+      title: json['title'] ?? '',
+      category: _categoryByName[json['category']] ?? RoomCategory.classroom,
+      floor: json['floor'] ?? '1st Floor',
+      icon: Icons.meeting_room_outlined,
+      imageUrl: json['imageUrl'],
+      description: json['description'] ?? '',
+    );
+  }
 }
 
 class NavigationStep {
@@ -257,11 +303,13 @@ class CampusBuilding {
     this.polygonCoordinates = const [],
   });
 
+  static final RegExp _importKeyPattern =
+      RegExp(r'^(?:OSM[-_ ]|BLDG[-_ ]|BUILDING[-_ ])', caseSensitive: false);
+
   /// Curated abbreviations are useful; import keys are not destination names.
   String get displayAcronym {
     final value = acronym.trim();
-    if (RegExp(r'^(?:OSM[-_ ]|BLDG[-_ ]|BUILDING[-_ ])', caseSensitive: false)
-        .hasMatch(value)) return '';
+    if (_importKeyPattern.hasMatch(value)) return '';
     return value;
   }
 
@@ -286,6 +334,24 @@ class CampusBuilding {
             .toList(),
       };
 
+  static List<CampusRoom> _parseRooms(List<dynamic>? raw) =>
+      raw == null || raw.isEmpty
+          ? const <CampusRoom>[]
+          : List<CampusRoom>.unmodifiable(
+              List<CampusRoom>.generate(
+                raw.length,
+                (i) {
+                  final row = raw[i];
+                  return CampusRoom.fromJson(
+                    row is Map<String, dynamic>
+                        ? row
+                        : Map<String, dynamic>.from(row as Map),
+                  );
+                },
+                growable: false,
+              ),
+            );
+
   factory CampusBuilding.fromJson(Map<String, dynamic> json) => CampusBuilding(
         keywords: (json['keywords'] ?? '').toString(),
         id: json['id'] ?? '',
@@ -300,13 +366,8 @@ class CampusBuilding {
         imageUrl: json['imageUrl'],
         isParking: json['isParking'] ?? false,
         hasShadedPath: json['hasShadedPath'] ?? false,
-        polygonCoordinates: (json['polygonCoordinates'] as List<dynamic>? ?? [])
-            .map((point) => LatLng(
-                (point[0] as num).toDouble(), (point[1] as num).toDouble()))
-            .toList(),
-        rooms: (json['rooms'] as List<dynamic>?)
-                ?.map((r) => CampusRoom.fromJson(r))
-                .toList() ??
-            [],
+        polygonCoordinates:
+            _parseLatLngList(json['polygonCoordinates'] as List<dynamic>?),
+        rooms: _parseRooms(json['rooms'] as List<dynamic>?),
       );
 }

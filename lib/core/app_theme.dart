@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -8,7 +9,19 @@ abstract final class AppTheme {
   static const controlSize = 48.0;
   static const radius = 14.0;
 
+  static TargetPlatform? _cachedPlatform;
+  static ThemeData? _cachedLight;
+
   static ThemeData get light {
+    final platform = defaultTargetPlatform;
+    if (_cachedLight != null && _cachedPlatform == platform) {
+      return _cachedLight!;
+    }
+    _cachedPlatform = platform;
+    return _cachedLight = _buildLight();
+  }
+
+  static ThemeData _buildLight() {
     final scheme = ColorScheme.fromSeed(seedColor: green).copyWith(
       primary: green,
       secondary: gold,
